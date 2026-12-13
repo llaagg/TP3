@@ -64,8 +64,9 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 
 Pushing a version tag such as `v1.2.3` publishes server and CLI archives to
 the corresponding GitHub Release. Each is built self-contained, trimmed, and
-single-file for `linux-x64`, `win-x64`, and `linux-arm`. The `.tar.gz` archives
-also include any accompanying files and preserve executable permissions.
+single-file for `linux-x64`, `win-x64`, and `linux-arm`. Windows builds are
+packaged as `.zip` files; Linux builds use `.tar.gz` to preserve executable
+permissions. Archives also include any accompanying files.
 
 ## Tailscale transport
 

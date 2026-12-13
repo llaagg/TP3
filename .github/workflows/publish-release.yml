@@ -38,7 +38,12 @@ jobs:
                 -p:PublishTrimmed=true \
                 --self-contained true \
                 -o "$output"
-              tar -czf "dist/$app-$runtime.tar.gz" -C "$output" .
+              if [[ "$runtime" == win-* ]]; then
+                archive="$PWD/dist/$app-$runtime.zip"
+                (cd "$output" && zip -qr "$archive" .)
+              else
+                tar -czf "dist/$app-$runtime.tar.gz" -C "$output" .
+              fi
             done
           done
 
@@ -47,4 +52,6 @@ jobs:
         with:
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: dist/*.tar.gz
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
