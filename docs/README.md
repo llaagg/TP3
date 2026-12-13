@@ -60,6 +60,13 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 - Main solution: `src/TP3.slnx`
 - MAUI GUI project: `src/TP3.GUI.Maui/TP3.GUI.Maui.csproj`
 
+## Release builds
+
+Pushing a version tag such as `v1.2.3` publishes server and CLI archives to
+the corresponding GitHub Release. Each is built self-contained, trimmed, and
+single-file for `linux-x64`, `win-x64`, and `linux-arm`. The `.tar.gz` archives
+also include any accompanying files and preserve executable permissions.
+
 ## Tailscale transport
 
 The server's `run --tailscale-port <port>` option listens for TP3 connections on an embedded

@@ -1,0 +1,50 @@
+name: Publish release builds
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish and archive server and CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for runtime in linux-x64 win-x64 linux-arm; do
+            for app in server cli; do
+              if [[ "$app" == server ]]; then
+                project=src/TP3.Server/TP3.Server.csproj
+              else
+                project=src/TP3.CLI/TP3.CLI.csproj
+              fi
+              output="publish/$app-$runtime"
+              dotnet publish "$project" \
+                -c Release -r "$runtime" \
+                -p:PublishSingleFile=true \
+                -p:DebugSymbols=false \
+                -p:PublishTrimmed=true \
+                --self-contained true \
+                -o "$output"
+              tar -czf "dist/$app-$runtime.tar.gz" -C "$output" .
+            done
+          done
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/*.tar.gz
