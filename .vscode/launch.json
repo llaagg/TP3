@@ -39,6 +39,8 @@
       "program": "${workspaceFolder}/src/TP3.CLI/bin/Debug/net10.0/TP3.CLI.dll",
       "args": [
         "list",
+        "-w",
+        "60"
       ],
       "cwd": "${workspaceFolder}/src/TP3.CLI",
       "console": "integratedTerminal",

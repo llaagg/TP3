@@ -16,14 +16,16 @@ public static class CommandLineApplication
     {
         var portOption = new Option<int>(new[] { "--port", "-p" }, () => 5000, "Port to listen on");
         var ipcPortOption = new Option<int>(new[] { "--ipc-port", "-i" }, () => 5001, "IPC port to connect to or listen on");
+        var tailscalePortOption = new Option<int>(new[] { "--tailscale-port", "-t" }, () => 5000, "Tailscale port to connect to or listen on");
         var messageArgument = new Argument<string>("message", "Message to send to IPC server");
 
         var runCommand = new Command("run", "Start the agent host")
         {
             portOption,
-            ipcPortOption
+            ipcPortOption,
+            tailscalePortOption
         };
-        runCommand.SetHandler(async (int port, int ipcPort) => await ExecuteStart(port, ipcPort, logger), portOption, ipcPortOption);
+        runCommand.SetHandler(async (int port, int ipcPort, int tailscalePort) => await ExecuteStart(port, ipcPort, tailscalePort, logger), portOption, ipcPortOption, tailscalePortOption);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -38,9 +40,9 @@ public static class CommandLineApplication
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(int port, int ipcPort, ITP3Logger logger)
+    private static async Task ExecuteStart(int port, int ipcPort, int tailscalePort, ITP3Logger logger)
     {
-        logger.LogInformation("Starting agent service on port {Port} with IPC on port {IpcPort}.", port, ipcPort);
+        logger.LogInformation("Starting agent service on port {Port} with IPC on port {IpcPort} and Tailscale on port {TailscalePort}.", port, ipcPort, tailscalePort);
 
 
         var ah = new TP3.Agent.Logic.Agent.Agent(logger,
@@ -49,7 +51,7 @@ public static class CommandLineApplication
                         new FileSystemService(),
                         new LLMService(),
                         new IpcService(ipcPort, logger),
-                        new TailScaleService(logger),
+                        new TailScaleService(logger, tailscalePort),
                         new AttachedService(port, logger),
                     }
         );

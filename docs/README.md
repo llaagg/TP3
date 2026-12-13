@@ -60,6 +60,15 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 - Main solution: `src/TP3.slnx`
 - MAUI GUI project: `src/TP3.GUI.Maui/TP3.GUI.Maui.csproj`
 
+## Tailscale transport
+
+The server's `run --tailscale-port <port>` option listens for TP3 connections on an embedded
+Tailscale node named `tp3`. Set `TS_AUTHKEY` for initial registration, or follow the login URL
+in the server logs. The node's persistent state (including its private key) is stored under
+the current user's local application data directory in `lyrascale/tp3`; protect this directory.
+Connect to the node's tailnet address or MagicDNS name using a TP3 TCP client. Access is subject
+to the tailnet's access policies.
+
 ## Additional Docs
 
 - `Architecture.md`: layered architecture and command lifecycle.

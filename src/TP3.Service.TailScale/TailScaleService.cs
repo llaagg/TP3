@@ -6,29 +6,42 @@ namespace TP3.Service.TailScale;
 public class TailScaleService : BaseDirectoryNode, IService
 {
     private ITP3Logger logger;
+    private TailscaleTransport? transport;
+    private int port;
 
-    public TailScaleService(ITP3Logger logger)
+    public TailScaleService(ITP3Logger logger, int port)
     {
         this.logger = logger;
+        this.port = port;
     }
 
     public void Dispose()
     {
-        throw new NotImplementedException();
+        this.transport?.Dispose();
     }
 
-    public Task Init(IAgent me)
+    public async Task Init(IAgent me)
     {
-        throw new NotImplementedException();
+        logger.LogInformation("Initializing TailScale service.");
+
+        this.transport = new TailscaleTransport(this.logger, this.port);
+        await me.AddTransport(this.transport);
     }
 
-    public Task Start()
+    public async Task Start()
     {
-        throw new NotImplementedException();
+        if(this.transport != null)
+        {
+            await this.transport.Start();
+        }
     }
 
-    public Task Stop()
+    public async Task Stop()
     {
-        throw new NotImplementedException();
+        if(this.transport != null)
+        {
+            this.transport.Stop();
+        }
+        await Task.CompletedTask;
     }
 }
