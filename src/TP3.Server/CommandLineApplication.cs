@@ -6,6 +6,7 @@ using TP3.Service.Attached;
 using TP3.Service.FileSystem;
 using TP3.Service.IPC;
 using TP3.Service.LLM;
+using TP3.Service.TailScale;
 
 namespace TP3.CLI;
 
@@ -48,6 +49,7 @@ public static class CommandLineApplication
                         new FileSystemService(),
                         new LLMService(),
                         new IpcService(ipcPort, logger),
+                        new TailScaleService(logger),
                         new AttachedService(port, logger),
                     }
         );
