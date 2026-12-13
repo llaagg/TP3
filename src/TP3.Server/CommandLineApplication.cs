@@ -15,8 +15,9 @@ public static class CommandLineApplication
     public static Task<int> RunAsync(string[] args, ITP3Logger logger)
     {
         var portOption = new Option<int>(new[] { "--port", "-p" }, () => 5000, "Port to listen on");
-        var ipcPortOption = new Option<int>(new[] { "--ipc-port", "-i" }, () => 5001, "IPC port to connect to or listen on");
-        var tailscalePortOption = new Option<int>(new[] { "--tailscale-port", "-t" }, () => 5000, "Tailscale port to connect to or listen on");
+        var ipcPortOption = new Option<int?>(new[] { "--ipc-port", "-i" }, () => null, 
+        "IPC port to connect to or listen on");
+        var tailscalePortOption = new Option<int?>(new[] { "--tailscale-port", "-t" }, () => null, "Tailscale port to connect to or listen on");
         var messageArgument = new Argument<string>("message", "Message to send to IPC server");
 
         var runCommand = new Command("run", "Start the agent host")
@@ -25,7 +26,7 @@ public static class CommandLineApplication
             ipcPortOption,
             tailscalePortOption
         };
-        runCommand.SetHandler(async (int port, int ipcPort, int tailscalePort) => await ExecuteStart(port, ipcPort, tailscalePort, logger), portOption, ipcPortOption, tailscalePortOption);
+        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort) => await ExecuteStart(port, ipcPort, tailscalePort, logger), portOption, ipcPortOption, tailscalePortOption);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -40,20 +41,34 @@ public static class CommandLineApplication
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(int port, int ipcPort, int tailscalePort, ITP3Logger logger)
+    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, ITP3Logger logger)
     {
-        logger.LogInformation("Starting agent service on port {Port} with IPC on port {IpcPort} and Tailscale on port {TailscalePort}.", port, ipcPort, tailscalePort);
+        logger.LogInformation("Starting server.");
 
+
+        var listOfServices = new List<IService>()
+        {
+            new FileSystemService(),
+            new LLMService(),
+            //new IpcService(ipcPort, logger),
+            //new TailScaleService(logger, tailscalePort),
+            new AttachedService(port, logger),
+        };
+
+        if(ipcPort.HasValue)
+        {
+            listOfServices.Add(new IpcService(ipcPort.Value, logger));
+            logger.LogInformation("IPC service added on port {IpcPort}.", ipcPort.Value);
+        }
+
+        if(tailscalePort.HasValue)
+        {
+            listOfServices.Add(new TailScaleService(logger, tailscalePort.Value));
+            logger.LogInformation("Tailscale service added on port {TailscalePort}.", tailscalePort.Value);
+        }
 
         var ah = new TP3.Agent.Logic.Agent.Agent(logger,
-                    new IService[]
-                    {
-                        new FileSystemService(),
-                        new LLMService(),
-                        new IpcService(ipcPort, logger),
-                        new TailScaleService(logger, tailscalePort),
-                        new AttachedService(port, logger),
-                    }
+                    listOfServices.ToArray()
         );
 
         logger.LogInformation("Initializing agent host...");

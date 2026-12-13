@@ -8,12 +8,25 @@ public class TailScaleService : BaseDirectoryNode, IService
     private ITP3Logger logger;
     private TailscaleTransport? transport;
     private int port;
+    private BaseDirectoryNode control;
 
     public TailScaleService(ITP3Logger logger, int port)
     {
         this.logger = logger;
         this.port = port;
+
+        this.Meta(MetaField.Description, "TailScale service");
+        this.Meta(MetaField.UTFSymbol, "🌀");
+
+        this.control = new BaseDirectoryNode("control");
+        this.AddMetaNodes(control);
     }
+
+
+    public override IEnumerable<INode>? Children => new List<INode>{ 
+        control
+    };
+
 
     public void Dispose()
     {
