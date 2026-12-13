@@ -15,7 +15,7 @@ public class TP3Client
     private readonly int waitForServer;
     private readonly string host;
 
-    public TP3Client(int ipcPort = 5001, ITP3Logger? logger=null, int waitForServer=0, string host = "127.0.0.1")
+    public TP3Client(int ipcPort = 5000, ITP3Logger? logger=null, int waitForServer=0, string host = "127.0.0.1")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
         this.ipcPort = ipcPort;
