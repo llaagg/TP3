@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using TP3.Agent.Logic.Protocol;
@@ -14,19 +13,22 @@ public class TP3Client
     private TcpClient? tcpClient;
     private NetworkStream? stream;
     private readonly int waitForServer;
+    private readonly string host;
 
-    public TP3Client(int ipcPort = 5001, ITP3Logger? logger=null, int waitForServer=0)
+    public TP3Client(int ipcPort = 5001, ITP3Logger? logger=null, int waitForServer=0, string host = "127.0.0.1")
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
         this.ipcPort = ipcPort;
         this.logger = logger;
         this.waitForServer = waitForServer;
+        this.host = host;
     }
 
     public int IpcPort { get => ipcPort; set => ipcPort = value; }
 
     public async Task ConnectAsync()
     {
-        logger?.LogInformation("Connecting to IPC server on port {IpcPort}...", IpcPort);
+        logger?.LogInformation("Connecting to TP3 server at {Host}:{Port}...", host, IpcPort);
 
         if (tcpClient?.Connected == true)
         {
@@ -35,21 +37,31 @@ public class TP3Client
         }
 
         tcpClient = new TcpClient();
-        var connectTask = tcpClient.ConnectAsync(IPAddress.Loopback, ipcPort);
-        if(waitForServer > 0)
+        try
         {
-            if (await Task.WhenAny(connectTask, Task.Delay(waitForServer * 1000)) != connectTask)
+            using var timeout = new CancellationTokenSource();
+            if (waitForServer > 0)
             {
-                throw new TimeoutException("Timed out waiting for IPC server to be ready.");
+                timeout.CancelAfter(TimeSpan.FromSeconds(waitForServer));
             }
-        }else
-        {
-            await connectTask.ConfigureAwait(false);
+            try
+            {
+                await tcpClient.ConnectAsync(host, ipcPort, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Timed out connecting to TP3 server at {host}:{ipcPort}.");
+            }
+            stream = tcpClient.GetStream();
         }
-        await connectTask.ConfigureAwait(false);
-        stream = tcpClient.GetStream();
+        catch
+        {
+            tcpClient.Dispose();
+            tcpClient = null;
+            throw;
+        }
 
-        logger?.LogInformation("Connected to IPC server on port {IpcPort}.", ipcPort);
+        logger?.LogInformation("Connected to TP3 server at {Host}:{Port}.", host, ipcPort);
     }
 
     public async Task SendMessageAsync(TP3Message message)

@@ -1,15 +1,141 @@
 using System.Net;
 using System.Net.Sockets;
 using FakeItEasy;
+using Google.Protobuf;
 using TP3.Agent.Logic.Protocol;
 using TP3.Interfaces;
 using TP3.Messages;
+using TP3.Protocol;
+using TP3.Protocol.Client;
 using TP3.Service.TailScale;
 
 namespace TP3.Tests;
 
 public class TailscaleTransportTests
 {
+    [Fact]
+    public async Task CliRejectsInvalidHost()
+    {
+        Assert.NotEqual(0, await TP3.CLI.CLI.RunAsync(new[] { "read", "/file", "--host", " " }));
+    }
+
+    [Theory]
+    [InlineData("read", true)]
+    [InlineData("run", true)]
+    [InlineData("list", true)]
+    [InlineData("read", false)]
+    public async Task CliCommandsConnectAndExchangeMessages(string command, bool specifyHost)
+    {
+        var protocol = A.Fake<ITP3Transport>();
+        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 1234);
+        await transport.Init(protocol);
+        var received = new List<TP3Message.PayloadOneofCase>();
+        A.CallTo(() => protocol.Route(A<INetworkPipe>._, A<TP3Message>._))
+            .ReturnsLazily((INetworkPipe session, TP3Message request) =>
+            {
+                received.Add(request.PayloadCase);
+                var response = new TP3Message { Tag = request.Tag };
+                switch (request.PayloadCase)
+                {
+                    case TP3Message.PayloadOneofCase.AttachRequest:
+                        response.AttachResponse = new TP3AttachResponse();
+                        break;
+                    case TP3Message.PayloadOneofCase.WalkRequest:
+                        response.Tag = string.IsNullOrEmpty(request.WalkRequest.NewTag) ? request.Tag : request.WalkRequest.NewTag;
+                        response.WalkResponse = new TP3WalkResponse();
+                        response.WalkResponse.Infos.Add(new NodeInfo { NodeType = NodeType.File });
+                        break;
+                    case TP3Message.PayloadOneofCase.OpenRequest:
+                        response.OpenResponse = new TP3OpenResponse
+                        {
+                            Info = new NodeInfo { NodeType = command == "list" ? NodeType.Directory : NodeType.File },
+                            Iounit = 1024
+                        };
+                        break;
+                    case TP3Message.PayloadOneofCase.ReadRequest:
+                        var data = command == "list"
+                            ? new TP3StatPayload { Name = "remote-entry" }.Serialize().ToArray()
+                            : "remote content"u8.ToArray();
+                        response.ReadResponse = new TP3ReadResponse { Data = ByteString.CopyFrom(data) };
+                        break;
+                    case TP3Message.PayloadOneofCase.WriteRequest:
+                        response.WriteResponse = new TP3WriteResponse();
+                        break;
+                    default:
+                        throw new InvalidOperationException($"Unexpected request: {request.PayloadCase}");
+                }
+                return transport.Send(session, response);
+            });
+
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var args = new List<string> { command };
+            if (command != "list")
+            {
+                args.Add("/file");
+            }
+            args.AddRange(new[] { specifyHost ? "--port" : "--ipc-port", ((IPEndPoint)listener.LocalEndpoint).Port.ToString() });
+            if (specifyHost)
+            {
+                args.AddRange(new[] { "--host", "localhost" });
+            }
+            var cli = TP3.CLI.CLI.RunAsync(args.ToArray());
+            using var server = await listener.AcceptTcpClientAsync(timeout.Token);
+            var handler = transport.HandleClientAsync(server.GetStream());
+            Assert.Equal(0, await cli.WaitAsync(timeout.Token));
+            await handler.WaitAsync(timeout.Token);
+            Assert.Contains(TP3Message.PayloadOneofCase.AttachRequest, received);
+            Assert.Contains(TP3Message.PayloadOneofCase.ReadRequest, received);
+            if (command == "run")
+            {
+                Assert.Contains(TP3Message.PayloadOneofCase.WriteRequest, received);
+            }
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task DirectoryReadReturnsFinalShortChunk()
+    {
+        var protocol = A.Fake<ITP3Transport>();
+        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 1234);
+        await transport.Init(protocol);
+        var entry = new TP3StatPayload { Name = "remote-entry" };
+        A.CallTo(() => protocol.Route(A<INetworkPipe>._, A<TP3Message>._))
+            .ReturnsLazily((INetworkPipe session, TP3Message request) =>
+                transport.Send(session, new TP3Message
+                {
+                    Tag = request.Tag,
+                    ReadResponse = new TP3ReadResponse { Data = ByteString.CopyFrom(entry.Serialize().ToArray()) }
+                }));
+
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var client = new TP3Client(((IPEndPoint)listener.LocalEndpoint).Port, host: "localhost");
+            await client.ConnectAsync();
+            using var server = await listener.AcceptTcpClientAsync(timeout.Token);
+            var handler = transport.HandleClientAsync(server.GetStream());
+            var open = new TP3Message { Tag = "dir", OpenResponse = new TP3OpenResponse { Iounit = 1024 } };
+            var entries = client.ReadDirectory(open).ToArray();
+            Assert.Equal("remote-entry", Assert.Single(entries).Name);
+            await client.DisconnectAsync();
+            await handler.WaitAsync(timeout.Token);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
     [Fact]
     public async Task ConnectionsRouteMessagesAndReceiveTheirOwnResponses()
     {

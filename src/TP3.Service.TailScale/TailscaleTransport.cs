@@ -41,9 +41,13 @@ internal class TailscaleTransport : INetworkTransport
         try
         {
             token.ThrowIfCancellationRequested();
+            //linux.. windows...
+            string os = Environment.OSVersion.Platform.ToString();
+            string hostname = Environment.MachineName;
+            var tailscaleHostname = $"tp3-{hostname}".ToLowerInvariant();
             await using var server = new TailscaleServer(new TailscaleServerOptions
             {
-                Hostname = "tp3",
+                Hostname = tailscaleHostname,
                 Log = message => logger.LogInformation("Tailscale: {Message}", message)
             });
             await server.UpAsync(token).ConfigureAwait(false);

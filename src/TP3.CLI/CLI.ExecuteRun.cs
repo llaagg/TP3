@@ -10,6 +10,7 @@ public static partial class CLI
 {
     private static Command RunCommand(
         Option<int> ipcPortOption,
+        Option<string> hostOption,
         Option<int> bePatientAndWaitForServer,
         Argument<string> commandPath,
         Argument<string[]> commandArgs,
@@ -18,20 +19,21 @@ public static partial class CLI
         var runCommand = new Command("run", "Run TP3 command node by path")
         {
             ipcPortOption,
+            hostOption,
             bePatientAndWaitForServer,
             logLevel,
             commandPath,
             commandArgs
         };
 
-        runCommand.SetHandler(ExecuteRun, ipcPortOption, bePatientAndWaitForServer, commandPath, commandArgs, logLevel);
+        runCommand.SetHandler(ExecuteRun, ipcPortOption, hostOption, bePatientAndWaitForServer, commandPath, commandArgs, logLevel);
         return runCommand;
     }
 
-    private static async Task ExecuteRun(int ipcPort, int waitForServer, string commandPath, string[] args, LogLevel level)
+    private static async Task ExecuteRun(int ipcPort, string host, int waitForServer, string commandPath, string[] args, LogLevel level)
     {
         var logger = InitilizeLogger(level);
-        var ipcClient = new TP3Client(ipcPort, logger, waitForServer);
+        var ipcClient = new TP3Client(ipcPort, logger, waitForServer, host);
 
         await ipcClient.ConnectAsync().ConfigureAwait(false);
         try

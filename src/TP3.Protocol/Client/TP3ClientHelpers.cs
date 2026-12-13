@@ -109,21 +109,23 @@ public static class TP3ClientHelpers
             }
             if (message.PayloadCase == TP3Message.PayloadOneofCase.Error)
             {
-                logger?.LogError("Error received from IPC server: {Error}", message.Error?.Message);
-                //throw new InvalidOperationException($"Error received from IPC server: {message.Error?.Message}");
-                yield break;
+                logger?.LogError("Error received from TP3 server: {Error}", message.Error.Message);
+                throw new InvalidOperationException($"Error received from TP3 server: {message.Error?.Message}");
             }
 
             var count = message.ReadResponse.Data.Count();
 
-            if (count == 0 || count < maxBytes)
+            if (count == 0)
+            {
+                break;
+            }
+
+            yield return message!.ReadResponse;
+            if (maxBytes > 0 && count < maxBytes)
             {
                 break;
             }
             offset += (ulong)count;
-
-            yield return message!.ReadResponse;
-
         }
         yield break;
     }

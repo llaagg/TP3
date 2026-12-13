@@ -66,8 +66,18 @@ The server's `run --tailscale-port <port>` option listens for TP3 connections on
 Tailscale node named `tp3`. Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
 the current user's local application data directory in `lyrascale/tp3`; protect this directory.
-Connect to the node's tailnet address or MagicDNS name using a TP3 TCP client. Access is subject
-to the tailnet's access policies.
+On a machine connected to the same tailnet, use the CLI with the server's tailnet address or
+MagicDNS name and its Tailscale port (5000 by default):
+
+```sh
+dotnet run --project src/TP3.CLI -- list --host tp3 --port 5000
+dotnet run --project src/TP3.CLI -- read /path/to/file --host tp3 --port 5000
+dotnet run --project src/TP3.CLI -- run /path/to/command --host tp3 --port 5000
+```
+
+The CLI uses the machine's existing Tailscale connection; it does not join the tailnet itself.
+Without `--host`, it continues to connect to local IPC on port 5001. `--ipc-port` and `-i`
+remain aliases for `--port`. Access is subject to the tailnet's access policies.
 
 ## Additional Docs
 

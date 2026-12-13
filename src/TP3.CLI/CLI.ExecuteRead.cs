@@ -11,6 +11,7 @@ public static partial class CLI
 {
     private static Command ReadCommand(
         Option<int> ipcPortOption,
+        Option<string> hostOption,
         Option<int> bePatientAndWaitForServer,
         Argument<string> singlePath,
         Option<LogLevel> logLevel)
@@ -18,20 +19,21 @@ public static partial class CLI
         var readCommand = new Command("read", "Read file or command output at TP3 path")
         {
             ipcPortOption,
+            hostOption,
             bePatientAndWaitForServer,
             logLevel,
             singlePath
         };
 
-        readCommand.SetHandler(ExecuteRead, ipcPortOption, bePatientAndWaitForServer, singlePath, logLevel);
+        readCommand.SetHandler(ExecuteRead, ipcPortOption, hostOption, bePatientAndWaitForServer, singlePath, logLevel);
         return readCommand;
     }
 
-    private static async Task ExecuteRead(int ipcPort, int waitForServer, string path, LogLevel level)
+    private static async Task ExecuteRead(int ipcPort, string host, int waitForServer, string path, LogLevel level)
     {
         var logger = InitilizeLogger(level);
         
-        var ipcClient = new TP3Client(ipcPort, logger, waitForServer);
+        var ipcClient = new TP3Client(ipcPort, logger, waitForServer, host);
 
         await ipcClient.ConnectAsync().ConfigureAwait(false);
         try

@@ -10,17 +10,17 @@ namespace TP3.CLI;
 public static partial class CLI
 {
 
-    private static async Task ExecuteShell(int ipcPort, int bePatientAndWaitForServer, LogLevel level)
+    private static async Task ExecuteShell(int ipcPort, string host, int bePatientAndWaitForServer, LogLevel level)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
         // bump it - debug
         //level = LogLevel.Debug;
         var logger = InitilizeLogger(level);
-        logger.LogInformation("Starting terminal session with IPC server on port {IpcPort}", ipcPort);
+        logger.LogInformation("Starting terminal session with TP3 server at {Host}:{Port}", host, ipcPort);
 
         // attaching to the IPC server
-        var ipcClient = new TP3Client(ipcPort, logger, bePatientAndWaitForServer);
+        var ipcClient = new TP3Client(ipcPort, logger, bePatientAndWaitForServer, host);
         await ipcClient.ConnectAsync();
 
         var attachResponse = await ipcClient.Attach(logger);
@@ -97,6 +97,8 @@ public static partial class CLI
             cts.Cancel();
             await Task.Yield();
         }
+        Console.CancelKeyPress -= OnCancel;
+        await ipcClient.DisconnectAsync().ConfigureAwait(false);
 
         // var readTask = Task.Run(async () =>
         // {
