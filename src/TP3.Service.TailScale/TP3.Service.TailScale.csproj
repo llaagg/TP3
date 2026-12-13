@@ -5,6 +5,10 @@
     <ProjectReference Include="..\TP3.Protocol\TP3.Protocol.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Lyrascale" Version="1.106.4.3" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
