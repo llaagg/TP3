@@ -40,7 +40,8 @@ but before starting them, runs two stages:
 
 1. `boot` selects an init file on the host. It defaults to `init` beside the
    executable; override it with `--init-file <path>`. If absent, boot creates a
-   script that binds the file at `/config/init`. Existing files are untouched.
+   script that documents the boot and init commands and binds the file at
+   `/config/init`. Existing files are untouched.
 2. `init` reads the selected host file directly and executes its commands.
    The initial bind makes the same file accessible at `/config/init`.
 

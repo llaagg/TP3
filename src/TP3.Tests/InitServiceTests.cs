@@ -25,6 +25,11 @@ public class InitServiceTests
         var bootDescription = await RunCommand(init, "meta-get", "Description control boot");
         Assert.Contains("init script", bootDescription);
         Assert.Contains("optional init file path", bootDescription);
+        Assert.Contains("runs boot, runs init, then starts services", bootDescription);
+        Assert.Contains("--init-file", bootDescription);
+        Assert.Contains("does not execute the script", bootDescription);
+        Assert.Contains("/config/init", bootDescription);
+        Assert.Contains("existing files are not overwritten", bootDescription);
         Assert.Contains("init file", await RunCommand(init, "meta-get", "Arguments control boot"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Boot complete.", await RunCommand(init, "meta-get", "SampleOutput control boot"));
 
@@ -48,6 +53,8 @@ public class InitServiceTests
         Assert.Contains("Boot complete.", await RunCommand(init, "boot"));
         var script = await File.ReadAllTextAsync(configuration.BootPath);
         Assert.Contains("# TP3", script);
+        Assert.Contains("# Selected by /services/init-service/control/boot.", script);
+        Assert.Contains("# Executed by /services/init-service/control/init.", script);
         Assert.Contains("bind ", script);
         Assert.DoesNotContain(agent.GetTrunk().Children!, node => node.Name == "config");
         await init.RunInit(TextWriter.Null);

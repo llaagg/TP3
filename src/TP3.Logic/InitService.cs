@@ -21,9 +21,13 @@ public class InitService : BaseDirectoryNode, IService
         control.Meta(MetaField.Description, "Startup commands. Write input, then read the response to execute.");
         control.AddChild(new BootCommand(this)
             .Meta(MetaField.Description,
-                "Select an init script on the host filesystem, creating a default script when it is missing. " +
-                "Input: optional init file path as text; empty uses the configured default next to the executable. " +
-                "Running boot again selects a different script for init. Output: Boot complete.")
+                "The standalone server initializes services, runs boot, runs init, then starts services. " +
+                "Boot selects a host filesystem init script; it does not execute the script. " +
+                "Input: optional init file path as text; empty uses the configured path " +
+                "(--init-file on the server, or init next to the executable by default). " +
+                "If the file is missing, boot creates its parent directories and a default script " +
+                "that binds the file at /config/init when init runs; existing files are not overwritten. " +
+                "Running boot again selects a script for the next init. Output: Boot complete.")
             .Meta(MetaField.Arguments, "[init file path] (optional; empty uses the configured default)")
             .Meta(MetaField.SampleOutput, "Boot complete."));
         control.AddChild(new InitCommand(this)
@@ -58,7 +62,11 @@ public class InitService : BaseDirectoryNode, IService
         if (!File.Exists(path))
         {
             var sourcePath = FileSystemService.ToServicePath(path);
-            CreateIfMissing(path, $"#####\n# TP3\n#####\nbind {JsonSerializer.Serialize(sourcePath)} /config/init\n");
+            CreateIfMissing(path,
+                "#####\n# TP3\n#####\n" +
+                "# Selected by /services/init-service/control/boot.\n" +
+                "# Executed by /services/init-service/control/init.\n" +
+                $"bind {JsonSerializer.Serialize(sourcePath)} /config/init\n");
         }
         initFile = path;
         return Task.CompletedTask;
