@@ -39,10 +39,10 @@ public class RemotesService : BaseDirectoryNode, IService
     public async Task<AttachRemoteResult> AttachTcpRemote(string host, int port)
     {
         var result = new AttachRemoteResult();
+        var client = new RemoteTcpClient(this.logger, host, port);
         
         try
         {
-            var client = new RemoteTcpClient(this.logger, host, port);
             await client.ConnectAsync().ConfigureAwait(false);
 
             this.State.AddConnection(new RemoteConnectionNode(client, client.RootTag, $"{host}:{port}"));
@@ -52,6 +52,7 @@ public class RemotesService : BaseDirectoryNode, IService
         }
         catch (Exception ex)
         {
+            client.Dispose();
             result.Success = false;
             result.Message = $"Failed to connect: {ex.Message}";
         }

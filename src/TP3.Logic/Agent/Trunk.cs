@@ -20,6 +20,8 @@ public class Trunk : INode
     private IList<IService> services;
 
     private INode nameSpaces;
+    private readonly Dictionary<string, INode> mounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object sync = new();
 
     public Trunk(IList<IService> services, INode nameSpaces)
     {
@@ -37,9 +39,23 @@ public class Trunk : INode
     {
         get
         {
-            yield return new BaseDirectoryNode("services", "services", services.Cast<INode>().ToList());
-            yield return nameSpaces;
+            lock (sync)
+            {
+                return new INode[] { new BaseDirectoryNode("services", "services", services.Cast<INode>().ToList()), nameSpaces }
+                    .Concat(mounts.Values).ToArray();
+            }
         }
+    }
+
+    public void Mount(INode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (string.IsNullOrWhiteSpace(node.Name) || node.Name is "." or ".." || node.Name.Contains('/') || node.Name.Contains('\\'))
+            throw new ArgumentException("Invalid root node name.", nameof(node));
+        if (node.Name.Equals("services", StringComparison.OrdinalIgnoreCase) || node.Name.Equals(nameSpaces.Name, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Root node '{node.Name}' is reserved.");
+        lock (sync)
+            mounts[node.Name] = node;
     }
 
     public ulong Length => throw new NotImplementedException();

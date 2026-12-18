@@ -18,6 +18,7 @@ public class Agent : IAgent
     private NetworkManager NetworkManager;
     private ServiceManager ServiceManager;
     private MessageHandler MessageHandler;
+    private readonly Trunk trunk;
 
     public Agent(ITP3Logger? logger = null, IService[]? services = null)
     {
@@ -28,6 +29,7 @@ public class Agent : IAgent
         this.Services = new List<IService>(services ?? Array.Empty<IService>());
         this.MessageHandler = new MessageHandler(this, this.router, logger);
         this.NameSpaces = new NameSpaces();
+        this.trunk = new Trunk(this.ServiceManager.GetServices(), this.NameSpaces);
     }
 
     public List<IService> Services { get; private set; }
@@ -54,7 +56,7 @@ public class Agent : IAgent
     {
         get
         {
-            return new Trunk(this.ServiceManager.GetServices(), this.NameSpaces);
+            return this.trunk;
         }
     }
 
@@ -95,4 +97,6 @@ public class Agent : IAgent
     {
         return this.T;
     }
+
+    public void MountRoot(INode node) => this.trunk.Mount(node);
 }

@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TP3.Protocol\TP3.Protocol.csproj" />
+    <ProjectReference Include="..\TP3.Service.FileSystem\TP3.Service.FileSystem.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

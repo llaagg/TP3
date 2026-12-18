@@ -47,11 +47,15 @@ internal sealed class RemoteTcpClient : IDisposable
 
     public async Task AttachAsync()
     {
-        await SendAndWaitOneAsync(new TP3Message
+        var response = await SendAndWaitOneAsync(new TP3Message
         {
             Tag = rootTag,
             AttachRequest = new TP3AttachRequest()
         }).ConfigureAwait(false);
+        if (response.PayloadCase == TP3Message.PayloadOneofCase.Error)
+            throw new InvalidOperationException(response.Error.Message);
+        if (response.PayloadCase != TP3Message.PayloadOneofCase.AttachResponse)
+            throw new InvalidOperationException("Remote server returned an unexpected attach response.");
     }
 
     public async Task<TP3Message> WalkAsync(string tag, string newTag, params string[] path)

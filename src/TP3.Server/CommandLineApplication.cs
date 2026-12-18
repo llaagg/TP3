@@ -3,10 +3,10 @@ using Microsoft.Extensions.Logging;
 using TP3.Agent.Logic.Host;
 using TP3.Agent.Logic.Transport;
 using TP3.Service.Attached;
-using TP3.Service.DataBase;
 using TP3.Service.FileSystem;
 using TP3.Service.IPC;
 using TP3.Service.LLM;
+using TP3.Service.Remote;
 using TP3.Service.TailScale;
 
 namespace TP3.CLI;
@@ -19,15 +19,21 @@ public static class CommandLineApplication
         var ipcPortOption = new Option<int?>(new[] { "--ipc-port", "-i" }, () => null, 
         "IPC port to connect to or listen on");
         var tailscalePortOption = new Option<int?>(new[] { "--tailscale-port", "-t" }, () => null, "Tailscale port to connect to or listen on");
+        var bootFileOption = new Option<string>("--boot-file",
+            () => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TP3", "boot"),
+            "Bootstrap file containing the configuration directory path");
         var messageArgument = new Argument<string>("message", "Message to send to IPC server");
 
         var runCommand = new Command("run", "Start the agent host")
         {
             portOption,
             ipcPortOption,
-            tailscalePortOption
+            tailscalePortOption,
+            bootFileOption
         };
-        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort) => await ExecuteStart(port, ipcPort, tailscalePort, logger), portOption, ipcPortOption, tailscalePortOption);
+        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort, string bootFile) =>
+            await ExecuteStart(port, ipcPort, tailscalePort, bootFile, logger),
+            portOption, ipcPortOption, tailscalePortOption, bootFileOption);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -42,15 +48,17 @@ public static class CommandLineApplication
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, ITP3Logger logger)
+    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, string bootFile, ITP3Logger logger)
     {
         logger.LogInformation("Starting server.");
 
 
+        var initService = new InitService(bootFile);
         var listOfServices = new List<IService>()
         {
+            initService,
             new FileSystemService(),
-            new DataBaseService(),
+            new RemotesService(logger),
             new LLMService(),
             //new IpcService(ipcPort, logger),
             //new TailScaleService(logger, tailscalePort),
@@ -75,6 +83,11 @@ public static class CommandLineApplication
 
         logger.LogInformation("Initializing agent host...");
         await ah.Init();
+
+        logger.LogInformation("Running boot...");
+        await initService.RunBoot();
+        logger.LogInformation("Running init...");
+        await initService.RunInit(Console.Out);
 
         logger.LogInformation("Starting agent host...");
         await ah.Start();

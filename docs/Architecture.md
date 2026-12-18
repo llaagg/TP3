@@ -33,6 +33,51 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 - Services expose node trees under a unified namespace.
 - Nodes may be backed by real files or pure runtime/service state.
 
+## Server startup
+
+The standalone server registers `init-service` and, after initializing services
+but before starting them, runs two stages:
+
+1. `boot` reads a UTF-8 bootstrap file containing the host configuration
+   directory path and exposes that directory read-only at `/config`. Relative
+   paths are resolved relative to the bootstrap file. The default bootstrap
+   file is `LocalApplicationData/TP3/boot`; override it with `--boot-file`.
+   If missing, it is created with `config` as its content, and an empty
+   `/config/init` is created if needed. Existing files are not overwritten.
+2. `init` reads and executes `/config/init`.
+
+The commands are also available at `/services/init-service/control/boot` and
+`/services/init-service/control/init`. A boot command may receive a different
+bootstrap file path as its input; running it again replaces the `/config` mount.
+Edit configuration files on the host. General namespace mounts are not
+implemented. The standalone server does not register the database service.
+Use `/services/init-service/control/meta-get` with `Description control boot`
+or `Description control init` to inspect command documentation; `Arguments` and
+`SampleOutput` are also available.
+
+The init file is UTF-8. Each nonempty line is a TP3 command path followed by
+optional whitespace and its text input; lines starting with `#` are comments.
+Commands run sequentially, and an error stops init. Only commands available
+after `Init` can be used: commands created during a service's `Start` are not
+yet available. Running the `init` command repeats the script, so its actions
+should be safe to repeat. Server settings and service selection are not read from
+this script.
+
+To attach a remote server at startup, add for example:
+
+```text
+/services/remotes/control/attach tcp 127.0.0.1 5000
+```
+
+The connection appears under `/services/remotes/state/<host>:<port>/root`.
+The attach command reports connection failures as `NOK` and init continues;
+there is currently no automatic retry or guaranteed connection/handshake timeout,
+so an unresponsive remote can delay startup. Replaying init attaches again.
+
+Anyone able to edit the host config file can cause TP3 commands to execute at
+startup or on init. The boot command can remount any directory accessible to the
+server, so restrict access to both the server and its configuration files.
+
 ## Mobile SMS
 
 On Android, the MAUI app exposes `/services/mobile/control/send-sms`. Write

@@ -200,17 +200,17 @@ remain aliases for `--port`. Access is subject to the tailnet's access policies.
 
 ## SQLite database service
 
-The server and MAUI host expose `/services/database/control` by default. Databases
-are separate `.db` files in the server user's local application data directory
-under `TP3/databases`, or the MAUI app's data directory under `databases`. The
-service can also be constructed with a different directory. Database names use
+The MAUI host exposes `/services/database/control` by default; the standalone
+server does not. Databases are separate `.db` files in the MAUI app's data
+directory under `databases`. The service can also be constructed with a different
+directory. Database names use
 letters, digits, `_` and `-`, start with a letter or digit, and omit `.db`.
 Existing SQLite files in that directory can be used without creating them again.
 
 Commands return JSON when read. `list-databases`, `create-database`,
 `list-tables`, and `drop-table` accept plain text requests; the other database
-commands accept JSON objects; `update-where` and `delete-where` are JSON commands matched by `where` (the generic `update` and `delete` act on an id). For example, with the
-server running and IPC enabled:
+commands accept JSON objects; `update-where` and `delete-where` are JSON commands matched by `where` (the generic `update` and `delete` act on an id). For example, with an
+agent exposing the database service and IPC enabled:
 
 ```sh
 dotnet run --project src/TP3.CLI -- run /services/database/control/meta-get Description control select
