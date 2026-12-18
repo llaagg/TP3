@@ -7,6 +7,8 @@ public enum MetaField
 {
     Description,
     UTFSymbol,
+    Arguments,
+    SampleOutput,
 
 }
 

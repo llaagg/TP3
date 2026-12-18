@@ -10,7 +10,7 @@ public static partial class CLI
         var ipcPortOption = new Option<int>(new[] { "--ipc-port", "-i", "--port", "-p" }, () => 5001, "TP3 server port to connect to");
         var hostOption = new Option<string>("--host", () => "127.0.0.1", "TP3 server address or Tailscale MagicDNS name");
         var bePatientAndWaitForServer = new Option<int>(new[] { "--wait-for-server", "-w" }, () => 60, "Connection timeout in seconds (0 disables the timeout)");
-        var path = new Argument<string[]?>("path", () => null, "Path to walk in the IPC server");
+        var path = new Argument<string?>("path", () => null, "Path to walk in the IPC server, segments separated by /");
         var singlePath = new Argument<string>("path", "Absolute or relative TP3 path");
         var commandPath = new Argument<string>("command-path", "TP3 command node path");
         var commandArgs = new Argument<string[]>("args", () => Array.Empty<string>(), "Arguments passed to the command node");
@@ -63,7 +63,7 @@ public static partial class CLI
     private static Command ListCommand(Option<int> ipcPortOption, 
         Option<string> hostOption,
         Option<int> bePatientAndWaitForServer, 
-        Argument<string[]?> path, 
+        Argument<string?> path, 
         Option<bool> enableEmoted, 
         Option<LogLevel> logLevel)
     {

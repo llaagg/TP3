@@ -9,7 +9,7 @@ namespace TP3.CLI;
 public static partial class CLI
 {
 
-    private static async Task ExecuteList(int ipcPort, string host, int waitForServer, bool enableEmoted, LogLevel logLevel, string[]? path)
+    private static async Task ExecuteList(int ipcPort, string host, int waitForServer, bool enableEmoted, LogLevel logLevel, string? path)
     {
         var logger = InitilizeLogger(logLevel);
         if(enableEmoted)
@@ -26,11 +26,12 @@ public static partial class CLI
             attachResponse.ThrowIfError();
             var tag = attachResponse?.Tag;
 
-            logger.LogInformation("Preparing to send list request for path: {Path}", path ?? new string[] { "/" });
+            logger.LogInformation("Preparing to send list request for path: {Path}", path ?? "/");
             var walkRequest = new TP3WalkRequest();
-            if(path != null && path.Length > 0)
+            var segments = SplitPathSegments(path ?? string.Empty);
+            if(segments.Length > 0)
             {
-                walkRequest.Path.Add(path);
+                walkRequest.Path.Add(segments);
             }
             var walkResponse1 = await ipcClient.SendAndWaitOne(new TP3Message()
             {

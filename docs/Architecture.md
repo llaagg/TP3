@@ -53,6 +53,18 @@ trusted, protected network.
 | `path segments` | Navigation input for `WALK` | Request payload |
 | `CRUD`+ `SEARCH` | by convention we will have crud operations on nodes | Commands in control plane |
 
+## Paths
+
+`/` is the only path separator in TP3, in the CLI, GUI, metadata commands and
+CRUD commands. `\` is never a separator.
+
+- On the wire a path is a list of segments (`WALK` payload); as text it is the
+  segments joined with `/`, e.g. `database/control/select-json`.
+- Segments must not be empty, `.` or `..`, and node names must not contain `/`
+  or `\`.
+- Native paths (e.g. `c:\`) are data inside a service, not TP3 paths; a service
+  such as the file system maps `/` to its own native form.
+
 ## Command Lifecycle
 
 1. `ATTACH` -> bind handle to root.

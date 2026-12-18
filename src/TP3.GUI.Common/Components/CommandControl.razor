@@ -2,14 +2,20 @@
 
 @inject ITP3Logger logger
 
+@if (!string.IsNullOrWhiteSpace(documentation))
+{
+    <label class="form-label">Documentation</label>
+    <div class="alert alert-info py-2" style="white-space: pre-wrap">@documentation</div>
+}
+
 <label class="form-label">Arguments</label>
 <div class="input-group mb-2">
-    <input class="form-control" @bind="CommandArgs" @oninput="OnArgsInput" placeholder="arg1 arg2 arg3" />
+    <textarea class="form-control" rows="2" @bind="CommandArgs" @oninput="OnArgsInput" placeholder="@argsPlaceholder"></textarea>
     <button class="btn btn-outline-primary" @onclick="Run">Run</button>
 </div>
 
 <label class="form-label">Response Preview</label>
-<textarea class="form-control" rows="8" value="@OutputPreview" @oninput="OnOutputInput"></textarea>
+<textarea class="form-control" rows="8" value="@OutputPreview" @oninput="OnOutputInput" placeholder="@outputPlaceholder"></textarea>
 
 @code {
     [Parameter]
@@ -29,6 +35,46 @@
 
     [Parameter]
     public string[] Path { get; set; } = Array.Empty<string>();
+
+    private const string DefaultPlaceholder = "arg1 arg2 arg3";
+    private string argsPlaceholder = DefaultPlaceholder;
+    private string outputPlaceholder = string.Empty;
+    private string documentation = string.Empty;
+    private string[]? loadedPath;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedPath is not null && loadedPath.SequenceEqual(Path))
+        {
+            return;
+        }
+
+        loadedPath = Path.ToArray();
+        documentation = await LoadMeta(loadedPath, "Description");
+        var arguments = await LoadMeta(loadedPath, "Arguments");
+        argsPlaceholder = string.IsNullOrEmpty(arguments) ? DefaultPlaceholder : arguments;
+        outputPlaceholder = await LoadMeta(loadedPath, "SampleOutput");
+    }
+
+    private async Task<string> LoadMeta(string[] path, string field)
+    {
+        if (path.Length <= 2)
+        {
+            return string.Empty;
+        }
+
+        var metaCommand = path.Take(2).Append("control").Append("meta-get").ToArray();
+        try
+        {
+            var (_, output) = await TP3Client.RunCommand(metaCommand, field + " " + string.Join(" ", path.Skip(2)));
+            return output.Trim();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error loading command metadata {Field}", field);
+            return string.Empty;
+        }
+    }
 
     private async Task Run()
     {
