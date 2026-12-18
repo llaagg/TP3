@@ -15,6 +15,8 @@ class GtkProgram
 		var builder = Host.CreateApplicationBuilder(args);
 	
         builder.Services.AddLocalization();
+		builder.Services.AddBlazorWebView();
+		builder.Services.RegisterTP3();
 		builder.Services.AddSingleton(new BlazorWebViewOptions
 		{
 			RootComponent = typeof(App),
