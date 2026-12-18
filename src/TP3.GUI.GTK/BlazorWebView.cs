@@ -7,7 +7,6 @@ using System.IO;
 using System.Runtime.Versioning;
 using System.Web;
 using WebKit;
-using MemoryInputStream = Gio.Internal.MemoryInputStream;
 using Uri = System.Uri;
 
 namespace Revuo.Chat.Client.Gtk;
@@ -119,18 +118,25 @@ class WebViewManager : Microsoft.AspNetCore.Components.WebView.WebViewManager
 
 		if (TryGetResponseContent(uri, false, out var statusCode, out var statusMessage, out var content, out var headers))
 		{
+			using var responseContent = content;
 			using var ms = new MemoryStream();
-			content.CopyTo(ms);
-			var streamPtr = MemoryInputStream.NewFromData(ref ms.GetBuffer()[0], (nint)ms.Length, _ => { });
-			#warning fix
-			//var inputStream = new Gio.InputStream(new Gio.Internal.InputStreamHandle(streamPtr, false));
-			//request.Finish(inputStream, ms.Length, headers["Content-Type"]);
+			responseContent.CopyTo(ms);
+			using var bytes = GLib.Bytes.New(ms.ToArray());
+			var inputStream = Gio.MemoryInputStream.NewFromBytes(bytes);
+			var response = URISchemeResponse.New(inputStream, ms.Length);
+			response.SetStatus((uint)statusCode, statusMessage);
+			if (headers.TryGetValue("Content-Type", out var contentType))
+			{
+				response.SetContentType(contentType);
+			}
+			request.FinishWithResponse(response);
 		}
 		else
 		{
 			_logger?.LogError($"Failed to serve \"{uri}\". {statusCode} - {statusMessage}");
-
-			//throw new Exception($"Failed to serve \"{uri}\". {statusCode} - {statusMessage}");
+			var response = URISchemeResponse.New(Gio.MemoryInputStream.New(), 0);
+			response.SetStatus(404, "Not Found");
+			request.FinishWithResponse(response);
 		}
 	}
 

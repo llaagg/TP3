@@ -33,6 +33,19 @@
       "stopAtEntry": false
     },
     {
+      "name": "Server for GTK",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build TP3.Server",
+      "program": "${workspaceFolder}/src/TP3.Server/bin/Debug/net10.0/TP3.Server.dll",
+      "args": [
+        "run"
+      ],
+      "cwd": "${workspaceFolder}/src/TP3.Server",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
       "name": "CLI - LIST",
       "type": "coreclr",
       "request": "launch",
@@ -93,6 +106,19 @@
     }
   ],
   "compounds": [
+    {
+      "name": "Server & GUI GTK",
+      "configurations": [
+        "Server for GTK",
+        "GUI GTK"
+      ],
+      "stopAll": true,
+      "presentation": {
+        "hidden": false,
+        "group": "Server",
+        "order": 1
+      }
+    },
     {
       "name": "Server & GUI",
       "configurations": [

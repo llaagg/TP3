@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Revuo</title>
     <base href="/" />
-    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="_content/css/bootstrap/bootstrap.min.css" />
-    <link href="_content/TP3.GUI.GTK/css/app.css" rel="stylesheet" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="css/bootstrap/bootstrap.min.css" />
+    <link href="css/app.css" rel="stylesheet" />
     <style>
         
     </style>
@@ -67,7 +67,7 @@
         window.addEventListener('DOMContentLoaded', function () {
             if (typeof Blazor === 'undefined') {
                 console.error('Blazor is not defined after script load');
-                showGuruNote('Blazor scripts failed to start. Update Android System WebView or Chrome and try again.', true);
+                showGuruNote('Blazor scripts failed to start. Check the GTK application logs.', true);
             }
         });
 
@@ -76,7 +76,7 @@
             console.error('JavaScript error:', e && e.error ? e.error : e);
             const isSyntaxRelated = message.toLowerCase().includes('unexpected token');
             const note = isSyntaxRelated
-                ? 'Your Android WebView looks outdated. Update Android System WebView or Chrome to fix this.'
+                ? 'The WebKit runtime may be outdated. Update WebKitGTK and try again.'
                 : message;
             showGuruNote(note, true);
         });

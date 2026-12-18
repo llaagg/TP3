@@ -16,8 +16,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<Content Update="wwwroot/index.html">
+		<Content Update="wwwroot/**">
 			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
 		</Content>
 	</ItemGroup>
 
