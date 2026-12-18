@@ -133,6 +133,10 @@ SDK, and JDK, then run `bin/publish-android.sh`. The APK is written to
 in the environment. Without release signing configured, the APK is
 signed with the Android debug key and is not suitable for distribution.
 
+Android TV requires a newly built and installed APK to show TP3 in its launcher.
+The TV launcher entry does not guarantee that all screens work with a TV remote;
+SMS functionality also requires a device that supports sending SMS messages.
+
 On Android, the app starts a foreground service and holds a partial wake lock
 while hosting, increasing battery usage. Allow notifications to see its status;
 stop the app through Android's active-apps controls to stop background hosting.
