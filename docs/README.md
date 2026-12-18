@@ -66,15 +66,26 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 
 To publish the MAUI Android app, install the .NET MAUI Android workload, Android
 SDK, and JDK, then run `bin/publish-android.sh`. The APK is written to
-`publish/android`. Set `ANDROID_HOME` and `JAVA_HOME` if the SDK and JDK are
-not in their default locations. Without release signing configured, the APK is
+`publish/android`. The script uses `~/.local/share/TP3/android-sdk` and
+`~/.local/share/TP3/jdk` when present unless SDK and JDK paths are already set
+in the environment. Without release signing configured, the APK is
 signed with the Android debug key and is not suitable for distribution.
+
+On Android, the app starts a foreground service and holds a partial wake lock
+while hosting, increasing battery usage. Allow notifications to see its status;
+stop the app through Android's active-apps controls to stop background hosting.
+Android or Tailscale battery restrictions and Doze can still interrupt network
+access; adjust battery settings for both apps if needed.
 
 Pushing a version tag such as `v1.2.3` publishes server and CLI archives to
 the corresponding GitHub Release. Each is built self-contained, trimmed, and
 single-file for `linux-x64`, `win-x64`, and `linux-arm`. Windows builds are
 packaged as `.zip` files; Linux builds use `.tar.gz` to preserve executable
-permissions. Archives also include any accompanying files.
+permissions. Archives also include any accompanying files. The release also
+includes `tp3-android.apk`, linked from the website. It uses a newly generated
+debug signing key for each release, so installing an update requires uninstalling
+the previous version and losing its app data. Android release publishing disables
+ahead-of-time compilation due to a Windows dependency compilation failure.
 
 ## Tailscale transport
 

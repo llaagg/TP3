@@ -18,6 +18,18 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android build dependencies
+        run: |
+          dotnet workload install maui-android --skip-manifest-update
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
       - name: Publish and archive server and CLI
         shell: bash
         run: |
@@ -47,6 +59,11 @@ jobs:
             done
           done
 
+      - name: Publish Android APK
+        run: |
+          ./bin/publish-android.sh
+          cp publish/android/com.companyname.tp3.gui.maui-Signed.apk dist/tp3-android.apk
+
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
@@ -55,3 +72,4 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/*.zip
+            dist/tp3-android.apk
