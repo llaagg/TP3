@@ -1,5 +1,6 @@
 @inject TP3ClientWrapper TP3Client
 
+@inject ITP3Logger logger
 
 <label class="form-label">Arguments</label>
 <div class="input-group mb-2">
@@ -31,11 +32,18 @@
 
     private async Task Run()
     {
-        var (tag, output) = await TP3Client.RunCommand( Path, CommandArgs);
-        OutputPreview = output;
-        await OutputPreviewChanged.InvokeAsync(output);
+        try
+        {
+            var (tag, output) = await TP3Client.RunCommand(Path, CommandArgs);
+            OutputPreview = output;
+            await OutputPreviewChanged.InvokeAsync(output);
 
-        await InvokeAsync(StateHasChanged);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            this.logger.LogError(ex, "Error running command");
+        }
     }
 
     private Task OnArgsInput(ChangeEventArgs e)

@@ -155,10 +155,34 @@ class WebViewManager : Microsoft.AspNetCore.Components.WebView.WebViewManager
 		_webView.LoadUri(targetUri.ToString());
 	}
 
-	protected override async void SendMessage(string message)
+	// Messages must reach the page strictly in order, otherwise Blazor sees out-of-order render batch acks.
+	readonly System.Threading.Channels.Channel<string> _outgoing =
+		System.Threading.Channels.Channel.CreateUnbounded<string>(new() { SingleReader = true });
+	int _pumpStarted;
+
+	protected override void SendMessage(string message)
 	{
-		var script = $"__dispatchMessageCallback(\"{HttpUtility.JavaScriptStringEncode(message)}\")";
-		_logger?.LogDebug($"Dispatching `{script}`");
-		_ = await _webView.EvaluateJavascriptAsync(script);
+		_outgoing.Writer.TryWrite(message);
+		if (System.Threading.Interlocked.Exchange(ref _pumpStarted, 1) == 0)
+		{
+			_ = Pump();
+		}
 	}
-}
+
+	async System.Threading.Tasks.Task Pump()
+	{
+		await foreach (var message in _outgoing.Reader.ReadAllAsync())
+		{
+			var script = $"__dispatchMessageCallback(\"{HttpUtility.JavaScriptStringEncode(message)}\")";
+			_logger?.LogDebug($"Dispatching `{script}`");
+			try
+			{
+				_ = await _webView.EvaluateJavascriptAsync(script);
+			}
+			catch (Exception ex)
+			{
+				_logger?.LogError(ex, "Failed to dispatch message to webview");
+			}
+		}
+	}
+}  

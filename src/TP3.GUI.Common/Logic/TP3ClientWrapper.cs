@@ -19,6 +19,7 @@ public class TP3ClientWrapper
 {
     private readonly TP3.Protocol.Client.TP3Client ipcClient;
     private readonly ITP3Logger? logger;
+    private readonly SemaphoreSlim connectionSemaphore = new(1, 1);
     private string rootTag;
 
     public string Status { get; private set; } = "Idle";
@@ -38,33 +39,56 @@ public class TP3ClientWrapper
 
     public async Task Connect()
     {
+        await connectionSemaphore.WaitAsync();
         try
         {
-            this.UpdateStatus("Connecting", "Attempting to connect to IPC server...");
-            await ipcClient.ConnectAsync();
-            // let's attach and get the root of all
-            this.UpdateStatus("Connected", "Successfully connected to IPC server.");
-            this.UpdateStatus("Attaching", "Attaching to root...");
-            var attachResult = await ipcClient.SendAndWaitOne(new TP3Message()
+            if (Status == "Attached")
             {
-                Tag = this.rootTag,
-                AttachRequest = new TP3AttachRequest()
-            }, logger).ConfigureAwait(false);
+                return;
+            }
 
-            if(attachResult is null)
+            try
             {
-                throw new InvalidOperationException("Received null response from IPC server.");
+                this.UpdateStatus("Connecting", "Attempting to connect to IPC server...");
+                await ipcClient.ConnectAsync();
+                this.UpdateStatus("Connected", "Successfully connected to IPC server.");
+                this.UpdateStatus("Attaching", "Attaching to root...");
+                var attachResult = await ipcClient.SendAndWaitOne(new TP3Message()
+                {
+                    Tag = this.rootTag,
+                    AttachRequest = new TP3AttachRequest()
+                }, logger).ConfigureAwait(false);
+
+                if (attachResult is null)
+                {
+                    throw new InvalidOperationException("Received null response from IPC server.");
+                }
+                if (attachResult.PayloadCase == TP3Message.PayloadOneofCase.Error)
+                {
+                    throw new InvalidOperationException($"Error received from IPC server: {attachResult.Error?.Message}");
+                }
+                this.UpdateStatus("Attached", "Successfully attached to root.");
             }
-            if(attachResult.PayloadCase == TP3Message.PayloadOneofCase.Error)
+            catch (Exception ex)
             {
-                throw new InvalidOperationException($"Error received from IPC server: {attachResult.Error?.Message}");
+                this.logger?.LogError(ex, "Failed to connect to IPC server.");
+                var failureMessage = $"Failed to connect to IPC server: {ex.Message}";
+                try
+                {
+                    await ipcClient.DisconnectAsync();
+                }
+                catch (Exception disconnectException)
+                {
+                    this.logger?.LogError(disconnectException, "Failed to disconnect IPC client after connection failure.");
+                    failureMessage += $" Also failed to disconnect: {disconnectException.Message}";
+                }
+
+                this.UpdateStatus("Disconnected", failureMessage);
             }
-            this.UpdateStatus("Attached", "Successfully attached to root.");
         }
-        catch (Exception ex)
+        finally
         {
-            this.logger?.LogError(ex, "Failed to connect to IPC server.");
-            this.UpdateStatus("Disconnected", $"Failed to connect to IPC server: {ex.Message}");
+            connectionSemaphore.Release();
         }
     }
 
@@ -328,16 +352,29 @@ public class TP3ClientWrapper
 
     public async Task Disconnect()
     {
-        if (Connected)
+        await connectionSemaphore.WaitAsync();
+        try
         {
-            await ipcClient.SendAndWaitOne(new TP3Message()
+            if (Connected)
             {
-                Tag = this.rootTag,
-                ClunkRequest = new TP3ClunkRequest()
-            }, logger).ConfigureAwait(false);
-            
-            await ipcClient.DisconnectAsync();
-            this.UpdateStatus("Disconnected", "Disconnected from IPC server.");
+                try
+                {
+                    await ipcClient.SendAndWaitOne(new TP3Message()
+                    {
+                        Tag = this.rootTag,
+                        ClunkRequest = new TP3ClunkRequest()
+                    }, logger).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await ipcClient.DisconnectAsync();
+                    this.UpdateStatus("Disconnected", "Disconnected from IPC server.");
+                }
+            }
+        }
+        finally
+        {
+            connectionSemaphore.Release();
         }
     }
 }

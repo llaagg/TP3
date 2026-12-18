@@ -101,7 +101,7 @@ public static class TP3ClientHelpers
                 logger?.LogInformation("Sending read request to IPC server: {Request}", readRequest);
                 var message = await ipcClient.SendAndWaitOne(readRequest, logger).ConfigureAwait(false);
                 return message;
-            }).Result;
+            }).GetAwaiter().GetResult();
 
             if (message is null)
             {
