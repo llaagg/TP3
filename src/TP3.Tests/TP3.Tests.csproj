@@ -18,6 +18,9 @@
     <ProjectReference Include="..\TP3.CLI\TP3.CLI.csproj" />
     <ProjectReference Include="..\TP3.Logic\TP3.Logic.csproj" />
     <ProjectReference Include="..\TP3.Service.FileSystem\TP3.Service.FileSystem.csproj" />
+    <ProjectReference Include="..\TP3.Service.Attached\TP3.Service.Attached.csproj" />
+    <ProjectReference Include="..\TP3.Service.DataBase\TP3.Service.DataBase.csproj" />
+    <ProjectReference Include="..\TP3.Service.Mobile\TP3.Service.Mobile.csproj" />
     <ProjectReference Include="..\TP3.Service.TailScale\TP3.Service.TailScale.csproj" />
     </ItemGroup>
 

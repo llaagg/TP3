@@ -51,7 +51,9 @@ public class TcpServerTransport : INetworkTransport
         try
         {
             listener.Start();
-            logger?.LogInformation("TCP server listener started on {Endpoint}", listener.LocalEndpoint);
+            logger?.LogInformation(
+                "TCP server listener started on {Endpoint}; allowing loopback and Tailscale clients.",
+                listener.LocalEndpoint);
             await AcceptLoopAsync(cancellationTokenSource.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -75,6 +77,16 @@ public class TcpServerTransport : INetworkTransport
             while (!cancellationToken.IsCancellationRequested)
             {
                 var client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+                var remoteEndpoint = client.Client.RemoteEndPoint;
+                if (remoteEndpoint is not IPEndPoint endpoint || !IsLocalOrTailscaleAddress(endpoint.Address))
+                {
+                    logger?.LogWarning(
+                        "Rejected TCP client from {ClientEndpoint}; only loopback and Tailscale clients are allowed.",
+                        remoteEndpoint?.ToString() ?? "unknown");
+                    client.Dispose();
+                    continue;
+                }
+
                 _ = Task.Run(() => HandleClientAsync(client, cancellationToken));
             }
         }
@@ -171,5 +183,32 @@ public class TcpServerTransport : INetworkTransport
         this.transport = tp3CommunicationHandler;
         this.initialized = true;
         return Task.CompletedTask;
+    }
+
+    internal static bool IsLocalOrTailscaleAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(address))
+        {
+            return true;
+        }
+
+        var bytes = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127;
+        }
+
+        return address.AddressFamily == AddressFamily.InterNetworkV6
+            && bytes[0] == 0xfd
+            && bytes[1] == 0x7a
+            && bytes[2] == 0x11
+            && bytes[3] == 0x5c
+            && bytes[4] == 0xa1
+            && bytes[5] == 0xe0;
     }
 }

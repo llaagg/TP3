@@ -33,6 +33,17 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 - Services expose node trees under a unified namespace.
 - Nodes may be backed by real files or pure runtime/service state.
 
+## Mobile SMS
+
+On Android, the MAUI app exposes `/services/mobile/control/send-sms`. Write a
+UTF-8 JSON object such as `{"to":"+1234567890","message":"Hello"}` to the
+command and read its response to submit the SMS. Android may request SMS
+permission on the first attempt; open the app to grant it. Submission does not
+confirm sending or delivery, and carrier charges may apply. The TCP server
+listens on all interfaces without authentication: after permission is granted,
+network clients can send SMS without further approval. Only run it on a
+trusted, protected network.
+
 ## Protocol Concepts
 
 | Concept | Meaning | Scope |

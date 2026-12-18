@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TP3.Agent.Logic.Host;
 using TP3.Agent.Logic.Transport;
 using TP3.Service.Attached;
+using TP3.Service.DataBase;
 using TP3.Service.FileSystem;
 using TP3.Service.IPC;
 using TP3.Service.LLM;
@@ -49,6 +50,7 @@ public static class CommandLineApplication
         var listOfServices = new List<IService>()
         {
             new FileSystemService(),
+            new DataBaseService(),
             new LLMService(),
             //new IpcService(ipcPort, logger),
             //new TailScaleService(logger, tailscalePort),

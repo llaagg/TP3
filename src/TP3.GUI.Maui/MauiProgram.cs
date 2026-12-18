@@ -26,6 +26,8 @@ public static class MauiProgram
 		builder.Services.RegisterTP3();
         builder.Services.AddSingleton<IServerManager, ServerManager>();
 		builder.Services.AddSingleton<IService, TP3.Service.FileSystem.FileSystemService>();
+		builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
+			Path.Combine(FileSystem.AppDataDirectory, "databases")));
 		builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
 		builder.Services.AddSingleton<IService, TP3.Service.Remote.RemotesService>();
 		builder.Services.AddSingleton<IService>(_ => new TP3.Service.Attached.AttachedService(
@@ -43,6 +45,9 @@ public static class MauiProgram
 					serviceProvider.GetRequiredService<ITP3Logger>());
 			});
 		builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
+#if ANDROID
+		builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(AndroidSmsSender.Send));
+#endif
 		builder.Services.AddSingleton<IService, InitService>();
 
 #if DEBUG

@@ -100,9 +100,11 @@
       <ProjectReference Include="..\TP3.GUI.Common\TP3.GUI.Common.csproj" />
       <ProjectReference Include="..\TP3.Logic\TP3.Logic.csproj" />
       <ProjectReference Include="..\TP3.Service.FileSystem\TP3.Service.FileSystem.csproj" />
+      <ProjectReference Include="..\TP3.Service.DataBase\TP3.Service.DataBase.csproj" />
     <ProjectReference Include="..\TP3.Services.LLM\TP3.Services.LLM.csproj" />
       <ProjectReference Include="..\TP3.Service.Remote\TP3.Service.Remote.csproj" />
       <ProjectReference Include="..\TP3.Service.IPC\TP3.Service.IPC.csproj" />
+      <ProjectReference Include="..\TP3.Service.Mobile\TP3.Service.Mobile.csproj" />
       <ProjectReference Include="..\TP3.Service.WebDav\TP3.Service.WebDav.csproj" />
       <ProjectReference Include="..\TP3.Service.Attached\TP3.Service.Attached.csproj" />
       <ProjectReference Include="..\TP3.Service.PS\TP3.Service.PS.csproj" />

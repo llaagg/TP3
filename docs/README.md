@@ -63,10 +63,12 @@ Android, browse the phone's tree from a Linux computer:
 dotnet run --project src/TP3.CLI -- list --host PHONE_TAILSCALE_NAME_OR_IP --port 5000
 ```
 
-The MAUI server's TCP listener binds **all IPv4 interfaces**, not only
-Tailscale. TP3 authentication is not yet implemented, so other devices that
-can reach the listener may access its services. Use only on trusted networks
-and restrict tailnet access with Tailscale policies.
+The MAUI and server TCP listener accepts connections only from loopback or
+Tailscale address ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`); other
+network sources are rejected. This source-address filter is not authentication
+and does not prove a peer's identity. TP3 authentication is not yet implemented,
+so also restrict tailnet access with Tailscale policies and protect the server
+from untrusted local processes.
 
 ## What TP3 Is
 
@@ -172,6 +174,54 @@ dotnet run --project src/TP3.CLI -- run /path/to/command --host tp3-MACHINE_NAME
 The CLI uses the machine's existing Tailscale connection; it does not join the tailnet itself.
 Without `--host`, it continues to connect to local IPC on port 5001. `--ipc-port` and `-i`
 remain aliases for `--port`. Access is subject to the tailnet's access policies.
+
+## SQLite database service
+
+The server and MAUI host expose `/services/database/control` by default. Databases
+are separate `.db` files in the server user's local application data directory
+under `TP3/databases`, or the MAUI app's data directory under `databases`. The
+service can also be constructed with a different directory. Database names use
+letters, digits, `_` and `-`, start with a letter or digit, and omit `.db`.
+Existing SQLite files in that directory can be used without creating them again.
+
+Each command accepts one JSON object written to its stream and returns JSON when
+read. For example, with the server running and IPC enabled:
+
+```sh
+dotnet run --project src/TP3.CLI -- run /services/database/control/create-database '{"database":"example"}'
+dotnet run --project src/TP3.CLI -- run /services/database/control/create-table '{"database":"example","table":"people","columns":[{"name":"id","type":"INTEGER","primaryKey":true},{"name":"name","type":"TEXT","notNull":true}]}'
+dotnet run --project src/TP3.CLI -- run /services/database/control/insert '{"database":"example","table":"people","values":{"id":1,"name":"Ada"}}'
+dotnet run --project src/TP3.CLI -- run /services/database/control/select '{"database":"example","table":"people","where":{"id":1}}'
+```
+
+| Command | Request fields | Response |
+| --- | --- | --- |
+| `list-databases` | `{}` | `databases`: names |
+| `create-database` | `database` | `created` |
+| `list-tables` | `database` | `tables`: objects with `name` |
+| `describe-table` | `database`, `table` | `name`, `sql`, `columns`, `indexes`, `foreignKeys` |
+| `create-table` | `database`, `table`, `columns` | `affected` |
+| `drop-table` | `database`, `table` | `affected` |
+| `insert` | `database`, `table`, `values` | `affected`, `lastInsertRowId` |
+| `select` | `database`, `table`, optional `where`, `orderBy`, `limit`, `offset` | `rows` |
+| `update` | `database`, `table`, `values`, `where` | `affected` |
+| `delete` | `database`, `table`, `where` | `affected` |
+
+Column definitions contain `name`, `type` (`INTEGER`, `REAL`, `TEXT`, `BLOB`,
+or `NUMERIC`), and optional boolean `primaryKey` and `notNull`. `values` and
+`where` are objects mapping column names to values; predicates are combined
+with AND and compare for equality, with null matching SQL NULL. Update and
+delete require a nonempty `where`. JSON booleans are stored as SQLite integers;
+binary values use `{"$blob":"BASE64"}` in both requests and responses. Select
+defaults to 100 rows, accepts limits from 1 to 10000 and a nonnegative offset;
+`orderBy` names a column for ascending order. Without it row order is not
+guaranteed; use a unique column for stable pagination. SQLite constraints and
+foreign keys are enforced.
+Command failures are returned as TP3 errors.
+
+**Security:** TP3 authentication is not yet implemented. Anyone who can reach
+the server can read, modify, or drop these tables. Restrict access to trusted
+networks and protect the database directory.
 
 ## Additional Docs
 
