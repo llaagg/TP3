@@ -15,12 +15,16 @@ public partial class MainPage : ContentPage
 		ToggleWindowCommand = new Command(() => trayWindowService.ToggleWindow());
 		ExitApplicationCommand = new Command(() => trayWindowService.ExitApplication());
 		BindingContext = this;
+#if WINDOWS
 		Loaded += OnLoaded;
+#endif
 	}
 
+#if WINDOWS
 	private void OnLoaded(object? sender, EventArgs e)
 	{
 		TrayIcon.ForceCreate();
 		Loaded -= OnLoaded;
 	}
+#endif
 }

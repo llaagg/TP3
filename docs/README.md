@@ -64,6 +64,12 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 
 ## Release builds
 
+To publish the MAUI Android app, install the .NET MAUI Android workload, Android
+SDK, and JDK, then run `bin/publish-android.sh`. The APK is written to
+`publish/android`. Set `ANDROID_HOME` and `JAVA_HOME` if the SDK and JDK are
+not in their default locations. Without release signing configured, the APK is
+signed with the Android debug key and is not suitable for distribution.
+
 Pushing a version tag such as `v1.2.3` publishes server and CLI archives to
 the corresponding GitHub Release. Each is built self-contained, trimmed, and
 single-file for `linux-x64`, `win-x64`, and `linux-arm`. Windows builds are

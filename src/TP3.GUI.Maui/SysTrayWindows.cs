@@ -1,15 +1,17 @@
 #if WINDOWS
 using H.NotifyIcon;
 using Microsoft.UI.Xaml;
-using TP3.GUI.Maui;
 #endif
 using Microsoft.Maui.LifecycleEvents;
+using TP3.GUI.Maui;
 
 public static class SysTrayWindows
 {
     public static MauiAppBuilder UseSysTray(this MauiAppBuilder builder)
     {
+#if WINDOWS
         builder.UseNotifyIcon();
+#endif
         return builder;
     }
 

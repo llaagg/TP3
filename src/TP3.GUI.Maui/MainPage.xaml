@@ -7,7 +7,9 @@
              x:Class="TP3.GUI.Maui.MainPage">
 
     <Grid>
-        <tb:TaskbarIcon x:Name="TrayIcon"
+        <OnPlatform x:TypeArguments="View">
+            <On Platform="WinUI">
+                <tb:TaskbarIcon x:Name="TrayIcon"
                         ToolTipText="TP3"
                         LeftClickCommand="{Binding ToggleWindowCommand}"
                         NoLeftClickDelay="True"
@@ -21,7 +23,12 @@
                                     Command="{Binding ExitApplicationCommand}" />
                 </MenuFlyout>
             </FlyoutBase.ContextFlyout>
-        </tb:TaskbarIcon>
+                </tb:TaskbarIcon>
+            </On>
+            <On Platform="Android,iOS,MacCatalyst">
+                <BoxView IsVisible="False" />
+            </On>
+        </OnPlatform>
 
         <BlazorWebView x:Name="blazorWebView" HostPage="wwwroot/index.html">
             <BlazorWebView.RootComponents>
