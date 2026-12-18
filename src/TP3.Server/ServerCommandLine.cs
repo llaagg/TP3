@@ -60,8 +60,6 @@ public static class ServerCommandLine
             new FileSystemService(),
             new RemotesService(logger),
             new LLMService(),
-            //new IpcService(ipcPort, logger),
-            //new TailScaleService(logger, tailscalePort),
             new AttachedService(port, logger),
         };
 
