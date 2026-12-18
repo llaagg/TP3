@@ -129,11 +129,14 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 ## Release builds
 
 To publish the MAUI Android app, install the .NET MAUI Android workload, Android
-SDK, and JDK, then run `bin/publish-android.sh`. The APK is written to
+SDK, and JDK. Set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, and `ANDROID_VERSION_CODE` in the
+environment, then run `bin/publish-android.sh` (or `bin/publish.sh` to publish
+Android, server, and CLI together). The APK is written to
 `publish/android`. The script uses `~/.local/share/TP3/android-sdk` and
 `~/.local/share/TP3/jdk` when present unless SDK and JDK paths are already set
-in the environment. Without release signing configured, the APK is
-signed with the Android debug key and is not suitable for distribution.
+in the environment. Use the same keystore as the GitHub release workflow and a
+version code greater than the installed release's version code.
 
 Android TV requires a newly built and installed APK to show TP3 in its launcher.
 The TV launcher entry does not guarantee that all screens work with a TV remote;
@@ -150,10 +153,30 @@ the corresponding GitHub Release. Each is built self-contained, trimmed, and
 single-file for `linux-x64`, `win-x64`, and `linux-arm`. Windows builds are
 packaged as `.zip` files; Linux builds use `.tar.gz` to preserve executable
 permissions. Archives also include any accompanying files. The release also
-includes `tp3-android.apk`, linked from the website. It uses a newly generated
-debug signing key for each release, so installing an update requires uninstalling
-the previous version and losing its app data. Android release publishing disables
-ahead-of-time compilation due to a Windows dependency compilation failure.
+includes `tp3-android.apk`, linked from the website. Android release publishing
+requires these repository Actions secrets:
+
+- `ANDROID_KEYSTORE_BASE64`: base64-encoded release keystore.
+- `ANDROID_KEYSTORE_PASSWORD`: keystore password.
+- `ANDROID_KEY_ALIAS`: signing key alias.
+- `ANDROID_KEY_PASSWORD`: signing key password.
+
+Create a release keystore with `keytool -genkeypair -v -keystore tp3-release.keystore
+-alias tp3 -keyalg RSA -keysize 3072 -validity 10000`, and encode it with
+`base64 -w 0 tp3-release.keystore` for the secret. Keep a secure backup of the
+keystore and passwords outside the repository. Never commit them. All future
+releases must use the same key and application ID; replacing the key prevents
+in-place updates. The workflow uses its increasing run number for Android's
+version code. Coordinate local version codes with release runs: a later APK
+must have a version code at least as high as the installed APK's. If the
+workflow is recreated, ensure its version code remains higher than the last
+published release.
+
+Previous releases used a newly generated debug key, so switching to the
+release key requires uninstalling the old app once, which removes its app data.
+Local APKs also need the same signing key and a suitable version code to update
+the release APK. Android release publishing disables ahead-of-time compilation
+due to a Windows dependency compilation failure.
 
 ## Tailscale transport
 

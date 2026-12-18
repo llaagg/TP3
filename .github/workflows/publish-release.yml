@@ -66,7 +66,24 @@ jobs:
           done
 
       - name: Publish Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
         run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Android signing keystore secret is required}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Android signing keystore password secret is required}"
+          : "${ANDROID_KEY_ALIAS:?Android signing key alias secret is required}"
+          : "${ANDROID_KEY_PASSWORD:?Android signing key password secret is required}"
+          umask 077
+          keystore="$RUNNER_TEMP/tp3-android-release.keystore"
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          export ANDROID_KEYSTORE_PATH="$keystore"
+          export ANDROID_VERSION_CODE="$((ANDROID_VERSION_CODE + 1))"
           ./bin/publish-android.sh
           cp publish/android/com.companyname.tp3.gui.maui-Signed.apk dist/tp3-android.apk
 

@@ -3,5 +3,8 @@ bin/
 !/bin/
 /bin/*
 !/bin/publish-android.sh
+!/bin/publish.sh
 publish/
 .env
+*.keystore
+*.jks
