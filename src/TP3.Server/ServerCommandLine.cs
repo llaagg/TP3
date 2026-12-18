@@ -11,7 +11,7 @@ using TP3.Service.TailScale;
 
 namespace TP3.CLI;
 
-public static class CommandLineApplication
+public static class ServerCommandLine
 {
     public static Task<int> RunAsync(string[] args, ITP3Logger logger)
     {

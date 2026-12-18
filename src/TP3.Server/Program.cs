@@ -15,4 +15,4 @@ var loggerFactory = LoggerFactory.Create(builder =>
 
 var logger = loggerFactory.CreateLogger(Assembly.GetExecutingAssembly().GetName().Name!);
 var tp3Logger = new TP3Logger(logger);
-await TP3.CLI.CommandLineApplication.RunAsync(args, tp3Logger);
+await TP3.CLI.ServerCommandLine.RunAsync(args, tp3Logger);
