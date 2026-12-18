@@ -8,32 +8,39 @@ internal sealed class DatabaseStorage(string directory)
 {
     private readonly string directory = Path.GetFullPath(directory);
 
+    public object ExecuteText(string operation, string payload)
+    {
+        var text = payload.Trim();
+        if (operation == "list-databases")
+        {
+            if (text.Length != 0)
+                throw new ArgumentException("list-databases takes no arguments.");
+            return ListDatabases();
+        }
+
+        if (operation == "drop-table")
+        {
+            var separator = text.IndexOfAny([' ', '\t', '\r', '\n']);
+            if (separator < 0 || string.IsNullOrWhiteSpace(text[(separator + 1)..]))
+                throw new ArgumentException("drop-table requires a database name and table name.");
+            return DropTable(text[..separator], text[(separator + 1)..].Trim());
+        }
+
+        return operation switch
+        {
+            "create-database" => CreateDatabase(text),
+            "list-tables" => ListTables(text),
+            _ => throw new ArgumentException($"Unknown database operation: {operation}")
+        };
+    }
+
     public object Execute(string operation, JsonElement request)
     {
         if (request.ValueKind != JsonValueKind.Object)
             throw new ArgumentException("The request must be a JSON object.");
 
-        if (operation == "list-databases")
-            return new DatabasesResult(Directory.Exists(directory)
-                ? Directory.GetFiles(directory, "*.db").Select(Path.GetFileNameWithoutExtension).Order().ToArray()
-                : Array.Empty<string>());
-
-        var path = DatabasePath(RequiredString(request, "database"));
-        if (operation == "create-database")
-        {
-            Directory.CreateDirectory(directory);
-            using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-            using var created = Open(path);
-            using var initialize = created.CreateCommand();
-            initialize.CommandText = "PRAGMA user_version = 0";
-            initialize.ExecuteNonQuery();
-            return new CreatedResult(true);
-        }
-
-        using var connection = Open(path);
-        if (operation == "list-tables")
-            return new TablesResult(Query(connection, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"));
-
+        var database = RequiredString(request, "database");
+        using var connection = Open(DatabasePath(database));
         var table = RequiredString(request, "table");
         if (table.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("SQLite internal tables are not accessible.");
@@ -45,13 +52,44 @@ internal sealed class DatabaseStorage(string directory)
         return operation switch
         {
             "describe-table" => DescribeTable(connection, table, quotedTable),
-            "drop-table" => ExecuteNonQuery(connection, $"DROP TABLE {quotedTable}"),
             "insert" => Insert(connection, request, quotedTable),
             "select" => Select(connection, request, quotedTable),
             "update" => Update(connection, request, quotedTable),
             "delete" => Delete(connection, request, quotedTable),
             _ => throw new ArgumentException($"Unknown database operation: {operation}")
         };
+    }
+
+    private DatabasesResult ListDatabases() => new(Directory.Exists(directory)
+        ? Directory.GetFiles(directory, "*.db").Select(Path.GetFileNameWithoutExtension).Order().ToArray()
+        : Array.Empty<string>());
+
+    private CreatedResult CreateDatabase(string database)
+    {
+        var path = DatabasePath(database);
+        Directory.CreateDirectory(directory);
+        using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        using var created = Open(path);
+        using var initialize = created.CreateCommand();
+        initialize.CommandText = "PRAGMA user_version = 0";
+        initialize.ExecuteNonQuery();
+        return new CreatedResult(true);
+    }
+
+    private TablesResult ListTables(string database)
+    {
+        using var connection = Open(DatabasePath(database));
+        return new TablesResult(Query(connection, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"));
+    }
+
+    private object DropTable(string database, string table)
+    {
+        if (table.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("SQLite internal tables are not accessible.");
+        var quotedTable = Quote(table);
+        using var connection = Open(DatabasePath(database));
+        EnsureTableExists(connection, table);
+        return ExecuteNonQuery(connection, $"DROP TABLE {quotedTable}");
     }
 
     private string DatabasePath(string name)

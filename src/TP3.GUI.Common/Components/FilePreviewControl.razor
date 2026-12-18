@@ -3,6 +3,7 @@
 @using TP3.Protocol.Client
 
 @inject TP3ClientWrapper TP3Client
+@inject ITP3Logger logger
 
 <label class="form-label">Preview</label>
 @($"{string.Join("/", this.CurrentPath ?? Array.Empty<string>())}")
@@ -59,9 +60,11 @@ else
 
     public async Task Load()
     {
-        var tag = await TP3Client.NewSessionAndWalk(CurrentPath);
+        string? tag = null;
         try
         {
+            StatusMessage = string.Empty;
+            tag = await TP3Client.NewSessionAndWalk(CurrentPath);
             var dataStream = TP3Client.GetStream(tag);
             var extension = Path.GetExtension(CurrentPath.LastOrDefault() ?? string.Empty).ToLowerInvariant();
 
@@ -81,11 +84,34 @@ else
                 IsImage = false;
                 ImageDataUri = string.Empty;
             }
-            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error loading file preview: {Message}", ex.Message);
+            StatusMessage = $"Load failed: {ex.Message}";
+            Content = string.Empty;
+            IsImage = false;
+            ImageDataUri = string.Empty;
         }
         finally
         {
-            await TP3Client.CloseSession(tag);
+            if (tag is not null)
+            {
+                try
+                {
+                    await TP3Client.CloseSession(tag);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Error closing file preview session: {Message}", ex.Message);
+                    if (string.IsNullOrEmpty(StatusMessage))
+                    {
+                        StatusMessage = $"Unable to close file session: {ex.Message}";
+                    }
+                }
+            }
+
+            await InvokeAsync(StateHasChanged);
         }
     }
 
