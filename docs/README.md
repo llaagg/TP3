@@ -6,6 +6,68 @@ TP3 is a conceptual, tree-oriented protocol runtime inspired by 9P-style interac
 
 The main idea is simple: expose a virtual tree of nodes and interact with those nodes using a small set of stateful commands (`ATTACH`, `WALK`, `OPEN`, `READ`, `WRITE`, `CLUNK`).
 
+## TP3 across your devices
+
+```mermaid
+flowchart LR
+    subgraph laptop["Linux / Windows computer"]
+        CLI["TP3 CLI<br/>list · read · run"]
+        VPN1["Tailscale app"]
+        CLI --- VPN1
+    end
+
+    subgraph tailnet["Your Tailscale network"]
+        NET(("Private<br/>tailnet"))
+    end
+
+    subgraph phone["Android phone"]
+        VPN2["Tailscale app"]
+        MOBILE["MAUI app<br/>GUI + TP3 server"]
+        VPN2 -->|"TCP :5000"| MOBILE
+        MOBILE --> TREE1["Phone's<br/>service tree"]
+    end
+
+    subgraph machine["Another computer"]
+        EMBED["Embedded Tailscale node<br/>opt-in"]
+        SERVER["TP3 server"]
+        EMBED -->|"TP3"| SERVER
+        SERVER --> TREE2["Server's<br/>service tree"]
+    end
+
+    VPN1 <-->|"encrypted connection"| NET
+    NET <-->|"encrypted connection"| VPN2
+    NET <-->|"encrypted connection"| EMBED
+
+    classDef client fill:#213f36,stroke:#83d7af,color:#fff
+    classDef network fill:#29435c,stroke:#8ecbff,color:#fff
+    classDef server fill:#423860,stroke:#d4adff,color:#fff
+    classDef tree fill:#473c25,stroke:#efcf88,color:#fff
+    class CLI client
+    class VPN1,VPN2,NET,EMBED network
+    class MOBILE,SERVER server
+    class TREE1,TREE2 tree
+```
+
+### What you can run
+
+| Component | Purpose |
+| --- | --- |
+| **CLI** | Browse nodes, read data, and run command nodes on a local or remote TP3 server. |
+| **Server** | Host a TP3 tree with services such as filesystem and LLM; optionally join a tailnet with an embedded Tailscale node. |
+| **MAUI app** | Use the GUI and host a TP3 server on Android or Windows. Android uses the installed Tailscale app for tailnet access. |
+
+For example, with Tailscale connected on both devices and the MAUI app open on
+Android, browse the phone's tree from a Linux computer:
+
+```sh
+dotnet run --project src/TP3.CLI -- list --host PHONE_TAILSCALE_NAME_OR_IP --port 5000
+```
+
+The MAUI server's TCP listener binds **all IPv4 interfaces**, not only
+Tailscale. TP3 authentication is not yet implemented, so other devices that
+can reach the listener may access its services. Use only on trusted networks
+and restrict tailnet access with Tailscale policies.
+
 ## What TP3 Is
 
 - A protocol and runtime that treats resources as a navigable tree.
@@ -90,16 +152,17 @@ ahead-of-time compilation due to a Windows dependency compilation failure.
 ## Tailscale transport
 
 The server's `run --tailscale-port <port>` option listens for TP3 connections on an embedded
-Tailscale node named `tp3`. Set `TS_AUTHKEY` for initial registration, or follow the login URL
+Tailscale node named `tp3-<machine-name>` (lowercase). Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
-the current user's local application data directory in `lyrascale/tp3`; protect this directory.
+the current user's local application data directory in `lyrascale/<node-name>`; protect this directory.
 On a machine connected to the same tailnet, use the CLI with the server's tailnet address or
-MagicDNS name and its Tailscale port (5000 by default):
+MagicDNS name and the port supplied to `--tailscale-port`:
 
 ```sh
-dotnet run --project src/TP3.CLI -- list --host tp3 --port 5000
-dotnet run --project src/TP3.CLI -- read /path/to/file --host tp3 --port 5000
-dotnet run --project src/TP3.CLI -- run /path/to/command --host tp3 --port 5000
+dotnet run --project src/TP3.Server -- run --tailscale-port 5000
+dotnet run --project src/TP3.CLI -- list --host tp3-MACHINE_NAME --port 5000
+dotnet run --project src/TP3.CLI -- read /path/to/file --host tp3-MACHINE_NAME --port 5000
+dotnet run --project src/TP3.CLI -- run /path/to/command --host tp3-MACHINE_NAME --port 5000
 ```
 
 The CLI uses the machine's existing Tailscale connection; it does not join the tailnet itself.
