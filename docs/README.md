@@ -186,17 +186,17 @@ Existing SQLite files in that directory can be used without creating them again.
 
 Commands return JSON when read. `list-databases`, `create-database`,
 `list-tables`, and `drop-table` accept plain text requests; the other database
-commands accept JSON objects and have a `-json` suffix. For example, with the
+commands accept JSON objects; `update-where` and `delete-where` are JSON commands matched by `where` (the generic `update` and `delete` act on an id). For example, with the
 server running and IPC enabled:
 
 ```sh
-dotnet run --project src/TP3.CLI -- run /services/database/control/meta-get Description control select-json
+dotnet run --project src/TP3.CLI -- run /services/database/control/meta-get Description control select
 dotnet run --project src/TP3.CLI -- run /services/database/control/create-database example
 dotnet run --project src/TP3.CLI -- run /services/database/control/list-databases
-dotnet run --project src/TP3.CLI -- run /services/database/control/create-table-json '{"database":"example","table":"people","columns":[{"name":"id","type":"INTEGER","primaryKey":true},{"name":"name","type":"TEXT","notNull":true}]}'
+dotnet run --project src/TP3.CLI -- run /services/database/control/create-table '{"database":"example","table":"people","columns":[{"name":"id","type":"INTEGER","primaryKey":true},{"name":"name","type":"TEXT","notNull":true}]}'
 dotnet run --project src/TP3.CLI -- run /services/database/control/list-tables example
-dotnet run --project src/TP3.CLI -- run /services/database/control/insert-json '{"database":"example","table":"people","values":{"id":1,"name":"Ada"}}'
-dotnet run --project src/TP3.CLI -- run /services/database/control/select-json '{"database":"example","table":"people","where":{"id":1}}'
+dotnet run --project src/TP3.CLI -- run /services/database/control/insert '{"database":"example","table":"people","values":{"id":1,"name":"Ada"}}'
+dotnet run --project src/TP3.CLI -- run /services/database/control/select '{"database":"example","table":"people","where":{"id":1}}'
 dotnet run --project src/TP3.CLI -- run /services/database/control/drop-table example people
 ```
 
@@ -205,19 +205,18 @@ dotnet run --project src/TP3.CLI -- run /services/database/control/drop-table ex
 | `list-databases` | Empty text | `databases`: names |
 | `create-database` | Database name as text | `created` |
 | `list-tables` | Database name as text | `tables`: objects with `name` |
-| `describe-table-json` | `database`, `table` | `name`, `sql`, `columns`, `indexes`, `foreignKeys` |
-| `create-table-json` | `database`, `table`, `columns` | `affected` |
+| `describe-table` | `database`, `table` | `name`, `sql`, `columns`, `indexes`, `foreignKeys` |
+| `create-table` | `database`, `table`, `columns` | `affected` |
 | `drop-table` | Database name, whitespace, table name as text | `affected` |
-| `insert-json` | `database`, `table`, `values` | `affected`, `lastInsertRowId` |
-| `select-json` | `database`, `table`, optional `where`, `orderBy`, `limit`, `offset` | `rows` |
-| `update-json` | `database`, `table`, `values`, `where` | `affected` |
-| `delete-json` | `database`, `table`, `where` | `affected` |
+| `insert` | `database`, `table`, `values` | `affected`, `lastInsertRowId` |
+| `select` | `database`, `table`, optional `where`, `orderBy`, `limit`, `offset` | `rows` |
+| `update-where` | `database`, `table`, `values`, `where` | `affected` |
+| `delete-where` | `database`, `table`, `where` | `affected` |
 
 Text requests are trimmed; `drop-table` treats everything after the first
 whitespace separator as the table name, allowing spaces within the name.
 Table names with leading or trailing whitespace cannot be dropped via this
-text command. Commands execute on the first read, not on write. The former
-JSON command paths without the `-json` suffix are no longer available.
+text command. Commands execute on the first read, not on write.
 
 Column definitions contain `name`, `type` (`INTEGER`, `REAL`, `TEXT`, `BLOB`,
 or `NUMERIC`), and optional boolean `primaryKey` and `notNull`. `values` and

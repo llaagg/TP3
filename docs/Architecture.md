@@ -59,11 +59,35 @@ trusted, protected network.
 CRUD commands. `\` is never a separator.
 
 - On the wire a path is a list of segments (`WALK` payload); as text it is the
-  segments joined with `/`, e.g. `database/control/select-json`.
+  segments joined with `/`, e.g. `database/control/select`.
 - Segments must not be empty, `.` or `..`, and node names must not contain `/`
   or `\`.
 - Native paths (e.g. `c:\`) are data inside a service, not TP3 paths; a service
   such as the file system maps `/` to its own native form.
+
+## CRUD Convention
+
+A service exposes `create`, `read`, `update`, `delete` and `search` in its
+`control` directory (`AddCrudNodes` in `TP3.Protocol.Crud`, implemented per
+service through `ICrudHandler`). The input is the node id as a `/` path on the
+first line, followed by an optional body. Each command carries `Description`,
+`Arguments` and `SampleOutput` metadata.
+
+```
+create
+databaseName/tableName/key
+columnName=value
+```
+
+Bodies and responses are plain text, not JSON: `column=value` lines for rows,
+`name TYPE [primaryKey] [notNull]` lines for columns, one name per line for
+names, tab separated rows (first line is the header) for `search`, and
+`affected: N` for changes.
+
+For the database service the CRUD commands work on rows:
+`databaseName/tableName/key` is a row by its single-column primary key
+(`search` takes `databaseName/tableName`). Databases and tables are managed
+with `create-database`, `create-table`, `drop-table` and similar commands.
 
 ## Command Lifecycle
 

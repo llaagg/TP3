@@ -20,12 +20,12 @@ public sealed class DataBaseService : BaseDirectoryNode, IService
             ("create-database", "Create a database. Input: database name as text, for example databaseName. Output: JSON {\"created\":true}."),
             ("list-tables", "List tables. Input: database name as text, for example databaseName. Output: JSON {\"tables\":[{\"name\":\"tableName\"}]}."),
             ("drop-table", "Drop a table. Input: text with database name and table name separated by whitespace, for example databaseName tableName. Output: JSON affected."),
-            ("describe-table-json", "Describe a table. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\"}. Output: JSON name, sql, columns, indexes and foreignKeys."),
-            ("create-table-json", "Create a table. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\",\"primaryKey\":true}]}. Column types: INTEGER, REAL, TEXT, BLOB, NUMERIC; optional booleans: primaryKey, notNull. Output: JSON affected."),
-            ("insert-json", "Insert a row. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"values\":{\"id\":1}}. Output: JSON affected and lastInsertRowId."),
-            ("select-json", "Select rows. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"where\":{\"id\":1}}. Optional where, orderBy, limit (1-10000, default 100), offset (default 0). Output: JSON rows."),
-            ("update-json", "Update rows. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"values\":{\"name\":\"Ada\"},\"where\":{\"id\":1}}. A non-empty where is required. Output: JSON affected."),
-            ("delete-json", "Delete rows. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"where\":{\"id\":1}}. A non-empty where is required. Output: JSON affected.")
+            ("describe-table", "Describe a table. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\"}. Output: JSON name, sql, columns, indexes and foreignKeys."),
+            ("create-table", "Create a table. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\",\"primaryKey\":true}]}. Column types: INTEGER, REAL, TEXT, BLOB, NUMERIC; optional booleans: primaryKey, notNull. Output: JSON affected."),
+            ("insert", "Insert a row. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"values\":{\"id\":1}}. Output: JSON affected and lastInsertRowId."),
+            ("select", "Select rows. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"where\":{\"id\":1}}. Optional where, orderBy, limit (1-10000, default 100), offset (default 0). Output: JSON rows."),
+            ("update-where", "Update rows. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"values\":{\"name\":\"Ada\"},\"where\":{\"id\":1}}. A non-empty where is required. Output: JSON affected."),
+            ("delete-where", "Delete rows. Input: JSON {\"database\":\"databaseName\",\"table\":\"tableName\",\"where\":{\"id\":1}}. A non-empty where is required. Output: JSON affected.")
         })
         {
             var command = new DatabaseCommand(name, storage).Meta(MetaField.Description, description);
@@ -37,8 +37,10 @@ public sealed class DataBaseService : BaseDirectoryNode, IService
         }
 
         this.Meta(MetaField.Description, "SQLite databases, table metadata and row operations. Use control/meta-get to inspect command descriptions.");
-        control.AddCrudNodes(new DatabaseCrud(storage));
+        var crud = new DatabaseCrud(storage);
+        control.AddCrudNodes(crud);
         this.AddMetaNodes(control);
+        AddChild(new DatabaseNodes(crud).Create());
         AddChild(control);
     }
 
@@ -51,12 +53,12 @@ public sealed class DataBaseService : BaseDirectoryNode, IService
         ["create-database"] = ("databaseName", "{\"created\":true}"),
         ["list-tables"] = ("databaseName", "{\"tables\":[{\"name\":\"tableName\"}]}"),
         ["drop-table"] = ("databaseName tableName", Affected),
-        ["describe-table-json"] = (Target + "}", "{\"name\":\"tableName\",\"sql\":\"...\",\"columns\":[],\"indexes\":[],\"foreignKeys\":[]}"),
-        ["create-table-json"] = (Target + ",\n\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\",\"primaryKey\":true}]}", Affected),
-        ["insert-json"] = (Target + ",\n\"values\":{\"id\":1}}", "{\"affected\":1,\"lastInsertRowId\":1}"),
-        ["select-json"] = (Target + ",\n\"where\":{\"id\":1}}", "{\"rows\":[{\"id\":1}]}"),
-        ["update-json"] = (Target + ",\n\"values\":{\"name\":\"Ada\"},\"where\":{\"id\":1}}", Affected),
-        ["delete-json"] = (Target + ",\n\"where\":{\"id\":1}}", Affected),
+        ["describe-table"] = (Target + "}", "{\"name\":\"tableName\",\"sql\":\"...\",\"columns\":[],\"indexes\":[],\"foreignKeys\":[]}"),
+        ["create-table"] = (Target + ",\n\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\",\"primaryKey\":true}]}", Affected),
+        ["insert"] = (Target + ",\n\"values\":{\"id\":1}}", "{\"affected\":1,\"lastInsertRowId\":1}"),
+        ["select"] = (Target + ",\n\"where\":{\"id\":1}}", "{\"rows\":[{\"id\":1}]}"),
+        ["update-where"] = (Target + ",\n\"values\":{\"name\":\"Ada\"},\"where\":{\"id\":1}}", Affected),
+        ["delete-where"] = (Target + ",\n\"where\":{\"id\":1}}", Affected),
     };
 
     public Task Init(IAgent me) => Task.CompletedTask;
@@ -80,7 +82,7 @@ public sealed class DataBaseService : BaseDirectoryNode, IService
             else
             {
                 using var request = await JsonDocument.ParseAsync(input);
-                result = storage.Execute(name[..^"-json".Length], request.RootElement);
+                result = storage.Execute(name.EndsWith("-where") ? name[..^"-where".Length] : name, request.RootElement);
             }
             var typeInfo = DatabaseJsonContext.Default.GetTypeInfo(result.GetType())
                 ?? throw new InvalidOperationException("Unsupported database response type.");

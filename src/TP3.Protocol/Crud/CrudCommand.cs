@@ -48,9 +48,9 @@ public static class CrudExtensions
         {
             var doc = handler.Describe(operation);
             var command = new CrudCommand(operation, handler);
-            command.Meta(Base.MetaField.Description, doc.Description)
-                .Meta(Base.MetaField.Arguments, doc.Arguments)
-                .Meta(Base.MetaField.SampleOutput, doc.SampleOutput);
+            command.Meta(MetaField.Description, doc.Description)
+                .Meta(MetaField.Arguments, doc.Arguments)
+                .Meta(MetaField.SampleOutput, doc.SampleOutput);
             control.AddChild(command);
         }
     }

@@ -1,157 +1,165 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using TP3.Protocol.Crud;
 
 namespace TP3.Service.DataBase;
 
 /// <summary>
-/// CRUD ids: [] = databases, [databaseName] = database, [databaseName, tableName] = table,
-/// [databaseName, tableName, key] = row identified by its single-column primary key.
+/// Text-oriented CRUD on rows. Row id: databaseName/tableName/key, where key is the value of the table's
+/// single-column primary key. Databases and tables are managed by the dedicated commands (create-database, create-table...).
+/// Bodies and responses are plain lines: "column=value" for rows.
 /// </summary>
 internal sealed class DatabaseCrud(DatabaseStorage storage) : ICrudHandler
 {
+    private const string RowSample = "id=1\nname=Ada";
+    private const string RowId = "databaseName/tableName/key";
+
     public CrudDoc Describe(CrudOperation operation) => operation switch
     {
-        CrudOperation.Create => new("Create a database, table or row. Id: databaseName, databaseName/tableName or databaseName/tableName/key. " +
-            "Body: none for a database; {\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\",\"primaryKey\":true}]} for a table; the row values object for a row.",
-            "databaseName/tableName/key\n{\"columnName\":\"value\"}", "{\"affected\":1,\"lastInsertRowId\":1}"),
-        CrudOperation.Read => new("Read a node. Id: empty (databases), databaseName (tables), databaseName/tableName (table definition) or databaseName/tableName/key (row).",
-            "databaseName/tableName/key", "{\"rows\":[{\"id\":1}]}"),
-        CrudOperation.Update => new("Update a row. Id: databaseName/tableName/key. Body: the values object to change.",
-            "databaseName/tableName/key\n{\"columnName\":\"value\"}", "{\"affected\":1}"),
-        CrudOperation.Delete => new("Delete a table (databaseName/tableName) or a row (databaseName/tableName/key).",
-            "databaseName/tableName/key", "{\"affected\":1}"),
-        _ => new("Search. Id: empty (databases), databaseName (tables) or databaseName/tableName (rows). " +
-            "Body for rows: optional {\"where\":{\"columnName\":\"value\"},\"orderBy\":\"columnName\",\"limit\":100,\"offset\":0}.",
-            "databaseName/tableName\n{\"where\":{\"columnName\":\"value\"}}", "{\"rows\":[{\"id\":1}]}")
+        CrudOperation.Create => new(
+            "Create a row.\n  id: databaseName/tableName/key (key is the primary key value of the new row)\n" +
+            "  body: one 'column=value' per line, null means SQL NULL\n\nOutput: affected: 1",
+            RowId + "\ncolumnName=value", "affected: 1"),
+        CrudOperation.Read => new(
+            "Read a row.\n  id: databaseName/tableName/key\n\nOutput: one 'column=value' per line",
+            RowId, RowSample),
+        CrudOperation.Update => new(
+            "Update a row.\n  id: databaseName/tableName/key\n  body: one 'column=value' per line to change\n\nOutput: affected: 1",
+            RowId + "\ncolumnName=value", "affected: 1"),
+        CrudOperation.Delete => new(
+            "Delete a row.\n  id: databaseName/tableName/key\n\nOutput: affected: 1",
+            RowId, "affected: 1"),
+        _ => new(
+            "Search rows.\n  id: databaseName/tableName\n" +
+            "  body: optional 'column=value' lines to match, plus @orderBy=column, @limit=100, @offset=0\n\n" +
+            "Output: tab separated, first line is the column names",
+            "databaseName/tableName\ncolumnName=value", "id\tname\n1\tAda")
     };
 
-    public async Task<string> Execute(CrudOperation operation, string[] id, string body)
+    public Task<string> Execute(CrudOperation operation, string[] id, string body) => Task.FromResult(operation switch
     {
-        await Task.CompletedTask;
-        object result = operation switch
+        CrudOperation.Create => Create(id, body),
+        CrudOperation.Read => Read(id),
+        CrudOperation.Update => Update(id, body),
+        CrudOperation.Delete => Delete(id),
+        _ => Search(id, body)
+    });
+
+    private const int MaxListedRows = 1000;
+
+    public string[] Databases() => ((DatabasesResult)storage.ExecuteText("list-databases", "")).Databases.Select(d => d!).ToArray();
+
+    public string[] Tables(string database) => ((TablesResult)storage.ExecuteText("list-tables", database)).Tables
+        .Select(row => (string)row["name"]!).ToArray();
+
+    /// <summary>Primary key values of the first rows of a table; empty when the table has no single-column primary key.</summary>
+    public string[] Keys(string database, string table)
+    {
+        string[] id = [database, table];
+        var description = (TableDescriptionResult)storage.Execute("describe-table", Request(id));
+        var columns = description.Columns.Where(c => Convert.ToInt64(c["pk"]) > 0).Select(c => (string)c["name"]!).ToArray();
+        if (columns.Length != 1) return [];
+        var rows = ((RowsResult)storage.Execute("select", Request(id, w =>
         {
-            CrudOperation.Create => Create(id, body),
-            CrudOperation.Read => Read(id),
-            CrudOperation.Update => Update(id, body),
-            CrudOperation.Delete => Delete(id),
-            _ => Search(id, body)
-        };
-        var typeInfo = DatabaseJsonContext.Default.GetTypeInfo(result.GetType())
-            ?? throw new InvalidOperationException("Unsupported database response type.");
-        return JsonSerializer.Serialize(result, typeInfo);
+            w.WriteString("orderBy", columns[0]);
+            w.WriteNumber("limit", MaxListedRows);
+        }))).Rows;
+        return rows.Select(row => Cell(row[columns[0]])).ToArray();
     }
 
-    private object Create(string[] id, string body)
-    {
-        switch (id.Length)
-        {
-            case 1:
-                return storage.ExecuteText("create-database", id[0]);
-            case 2:
-                return storage.Execute("create-table", Request(id, w => CopyProperty(w, Parse(body), "columns")));
-            case 3:
-                var key = PrimaryKey(id);
-                var values = Parse(body);
-                return storage.Execute("insert", Request(id, w =>
-                {
-                    w.WriteStartObject("values");
-                    foreach (var p in values.EnumerateObject().Where(p => !p.NameEquals(key.Column)))
-                    {
-                        p.WriteTo(w);
-                    }
-                    w.WritePropertyName(key.Column);
-                    WriteKey(w, key.Value);
-                    w.WriteEndObject();
-                }));
-            default:
-                throw Unsupported("create");
-        }
-    }
+    public string ReadRow(string database, string table, string key) => Read([database, table, key]);
 
-    private object Read(string[] id) => id.Length switch
-    {
-        0 => storage.ExecuteText("list-databases", ""),
-        1 => storage.ExecuteText("list-tables", id[0]),
-        2 => storage.Execute("describe-table", Request(id)),
-        3 => RowSelect(id),
-        _ => throw Unsupported("read")
-    };
+    public string UpdateRow(string database, string table, string key, string body) => Update([database, table, key], body);
 
-    private object Update(string[] id, string body)
+    private string Create(string[] id, string body)
     {
-        if (id.Length != 3) throw Unsupported("update");
         var key = PrimaryKey(id);
-        var values = Parse(body);
-        return storage.Execute("update", Request(id, w =>
-        {
-            w.WritePropertyName("values");
-            values.WriteTo(w);
-            WriteWhere(w, key);
-        }));
+        var values = ParsePairs(body).Where(p => !p.Name.Equals(key.Column, StringComparison.OrdinalIgnoreCase))
+            .Append((key.Column, key.Value)).ToList();
+        return Text(storage.Execute("insert", Request(id, w => WriteValues(w, values))));
     }
 
-    private object Delete(string[] id) => id.Length switch
-    {
-        2 => storage.ExecuteText("drop-table", id[0] + " " + id[1]),
-        3 => storage.Execute("delete", Request(id, w => WriteWhere(w, PrimaryKey(id)))),
-        _ => throw Unsupported("delete")
-    };
+    private string Read(string[] id) =>
+        Row(((RowsResult)storage.Execute("select", Request(id, w => WriteWhere(w, PrimaryKey(id))))).Rows, id);
 
-    private object Search(string[] id, string body) => id.Length switch
+    private string Update(string[] id, string body)
     {
-        0 => storage.ExecuteText("list-databases", ""),
-        1 => storage.ExecuteText("list-tables", id[0]),
-        2 => storage.Execute("select", Request(id, w =>
+        var key = PrimaryKey(id);
+        var values = ParsePairs(body);
+        return Text(storage.Execute("update", Request(id, w =>
         {
-            if (string.IsNullOrWhiteSpace(body)) return;
-            foreach (var p in Parse(body).EnumerateObject())
-            {
-                p.WriteTo(w);
-            }
-        })),
-        _ => throw Unsupported("search")
-    };
+            WriteValues(w, values);
+            WriteWhere(w, key);
+        })));
+    }
 
-    private object RowSelect(string[] id) =>
-        storage.Execute("select", Request(id, w => WriteWhere(w, PrimaryKey(id))));
+    private string Delete(string[] id) =>
+        Text(storage.Execute("delete", Request(id, w => WriteWhere(w, PrimaryKey(id)))));
+
+    private string Search(string[] id, string body)
+    {
+        RequireLength(id, 2, "search", "databaseName/tableName");
+        var pairs = ParsePairs(body);
+        var filters = pairs.Where(p => !p.Name.StartsWith('@')).ToList();
+        var options = pairs.Where(p => p.Name.StartsWith('@')).ToDictionary(p => p.Name[1..], p => p.Value!, StringComparer.OrdinalIgnoreCase);
+        var rows = ((RowsResult)storage.Execute("select", Request(id, w =>
+        {
+            if (filters.Count > 0)
+            {
+                w.WriteStartObject("where");
+                foreach (var (name, value) in filters) WriteValue(w, name, value);
+                w.WriteEndObject();
+            }
+            if (options.TryGetValue("orderBy", out var order)) w.WriteString("orderBy", order);
+            if (options.TryGetValue("limit", out var limit)) w.WriteNumber("limit", int.Parse(limit, CultureInfo.InvariantCulture));
+            if (options.TryGetValue("offset", out var offset)) w.WriteNumber("offset", int.Parse(offset, CultureInfo.InvariantCulture));
+        }))).Rows;
+        return Table(rows);
+    }
 
     private (string Column, string Value) PrimaryKey(string[] id)
     {
-        var description = storage.Execute("describe-table", Request(id.Take(2).ToArray()));
-        var columns = ((TableDescriptionResult)description).Columns
-            .Where(c => Convert.ToInt64(c["pk"]) > 0).Select(c => (string)c["name"]!).ToArray();
+        RequireLength(id, 3, "row operations", RowId);
+        var description = (TableDescriptionResult)storage.Execute("describe-table", Request(id.Take(2).ToArray()));
+        var columns = description.Columns.Where(c => Convert.ToInt64(c["pk"]) > 0).Select(c => (string)c["name"]!).ToArray();
         if (columns.Length != 1)
             throw new ArgumentException("Row ids require a table with a single-column primary key.");
         return (columns[0], id[2]);
     }
 
-    private static void WriteWhere(Utf8JsonWriter w, (string Column, string Value) key)
+    private static List<(string Name, string? Value)> ParsePairs(string body)
     {
-        w.WriteStartObject("where");
-        w.WritePropertyName(key.Column);
-        WriteKey(w, key.Value);
+        var result = new List<(string, string?)>();
+        foreach (var line in body.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var index = line.IndexOf('=');
+            if (index <= 0)
+                throw new ArgumentException($"Expected 'column=value', got: {line}");
+            var value = line[(index + 1)..];
+            result.Add((line[..index].Trim(), value == "null" ? null : value));
+        }
+        return result;
+    }
+
+    private static void WriteValues(Utf8JsonWriter w, IEnumerable<(string Name, string? Value)> values)
+    {
+        w.WriteStartObject("values");
+        foreach (var (name, value) in values) WriteValue(w, name, value);
         w.WriteEndObject();
     }
 
-    private static void WriteKey(Utf8JsonWriter w, string value)
+    private static void WriteValue(Utf8JsonWriter w, string name, string? value)
     {
-        if (long.TryParse(value, out var number)) w.WriteNumberValue(number);
-        else w.WriteStringValue(value);
+        if (value is null) w.WriteNull(name);
+        else w.WriteString(name, value);
     }
 
-    private static void CopyProperty(Utf8JsonWriter w, JsonElement source, string name)
+    private static void WriteWhere(Utf8JsonWriter w, (string Column, string Value) key)
     {
-        if (source.TryGetProperty(name, out var value))
-        {
-            w.WritePropertyName(name);
-            value.WriteTo(w);
-        }
-    }
-
-    private static JsonElement Parse(string body)
-    {
-        using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-        return document.RootElement.Clone();
+        w.WriteStartObject("where");
+        w.WriteString(key.Column, key.Value);
+        w.WriteEndObject();
     }
 
     private static JsonElement Request(string[] id, Action<Utf8JsonWriter>? extra = null)
@@ -169,6 +177,37 @@ internal sealed class DatabaseCrud(DatabaseStorage storage) : ICrudHandler
         return document.RootElement.Clone();
     }
 
-    private static ArgumentException Unsupported(string operation) =>
-        new($"Unsupported id for {operation}. Use a path like databaseName/tableName/key.");
+    private static string Row(List<Dictionary<string, object?>> rows, string[] id) => rows.Count == 0
+        ? throw new ArgumentException($"Not found: {string.Join('/', id)}")
+        : string.Join('\n', rows[0].Select(pair => $"{pair.Key}={Cell(pair.Value)}"));
+
+    private static string Table(List<Dictionary<string, object?>> rows)
+    {
+        if (rows.Count == 0) return "";
+        var text = new StringBuilder(string.Join('\t', rows[0].Keys));
+        foreach (var row in rows)
+            text.Append('\n').Append(string.Join('\t', row.Values.Select(Cell)));
+        return text.ToString();
+    }
+
+    private static string Cell(object? value) => value switch
+    {
+        null => "null",
+        Dictionary<string, string> blob when blob.TryGetValue("$blob", out var base64) => "blob:" + base64,
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? ""
+    };
+
+    private static string Text(object result) => result switch
+    {
+        AffectedResult a => $"affected: {a.Affected}",
+        InsertResult i => $"affected: {i.Affected}",
+        _ => "ok"
+    };
+
+    private static void RequireLength(string[] id, int length, string operation, string expected)
+    {
+        if (id.Length != length)
+            throw new ArgumentException($"Unsupported id for {operation}. Use a path like {expected}.");
+    }
 }
