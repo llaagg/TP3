@@ -131,8 +131,8 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 To publish the MAUI Android app, install the .NET MAUI Android workload, Android
 SDK, and JDK. Set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, and `ANDROID_VERSION_CODE` in the
-environment, then run `bin/publish-android.sh` (or `bin/publish.sh` to publish
-Android, server, and CLI together). The APK is written to
+environment, then run `bin/publish-android.sh`. `bin/publish.sh` publishes server and CLI
+only by default; pass `--mobile` to publish Android, server, and CLI together. The APK is written to
 `publish/android`. The script uses `~/.local/share/TP3/android-sdk` and
 `~/.local/share/TP3/jdk` when present unless SDK and JDK paths are already set
 in the environment. Use the same keystore as the GitHub release workflow and a

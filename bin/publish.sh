@@ -6,8 +6,28 @@ PATH_RELATIVE_TO_SELF=$(dirname "$0")/../
 OUTPUT=$PATH_RELATIVE_TO_SELF/publish
 SERVER_PROJECT=$PATH_RELATIVE_TO_SELF/src/TP3.Server/TP3.Server.csproj
 CLIENT_PROJECT=$PATH_RELATIVE_TO_SELF/src/TP3.CLI/TP3.CLI.csproj
+MOBILE=false
 
-"$PATH_RELATIVE_TO_SELF/bin/publish-android.sh"
+for arg in "$@"; do
+    case "$arg" in
+        --mobile)
+            MOBILE=true
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--mobile]"
+            echo "  --mobile  Also publish the signed Android APK"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [[ "$MOBILE" == true ]]; then
+    "$PATH_RELATIVE_TO_SELF/bin/publish-android.sh"
+fi
 
 # list of architectures
 ARCHS=("linux-x64" "win-x64" "linux-arm")
