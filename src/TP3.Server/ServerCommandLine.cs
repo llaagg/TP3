@@ -19,9 +19,9 @@ public static class ServerCommandLine
         var ipcPortOption = new Option<int?>(new[] { "--ipc-port", "-i" }, () => null, 
         "IPC port to connect to or listen on");
         var tailscalePortOption = new Option<int?>(new[] { "--tailscale-port", "-t" }, () => null, "Tailscale port to connect to or listen on");
-        var bootFileOption = new Option<string>("--boot-file",
-            () => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TP3", "boot"),
-            "Bootstrap file containing the configuration directory path");
+        var initFileOption = new Option<string>("--init-file",
+            () => Path.Combine(AppContext.BaseDirectory, "init"),
+            "Host init script path");
         var messageArgument = new Argument<string>("message", "Message to send to IPC server");
 
         var runCommand = new Command("run", "Start the agent host")
@@ -29,11 +29,11 @@ public static class ServerCommandLine
             portOption,
             ipcPortOption,
             tailscalePortOption,
-            bootFileOption
+            initFileOption
         };
-        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort, string bootFile) =>
-            await ExecuteStart(port, ipcPort, tailscalePort, bootFile, logger),
-            portOption, ipcPortOption, tailscalePortOption, bootFileOption);
+        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort, string initFile) =>
+            await ExecuteStart(port, ipcPort, tailscalePort, initFile, logger),
+            portOption, ipcPortOption, tailscalePortOption, initFileOption);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -48,12 +48,12 @@ public static class ServerCommandLine
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, string bootFile, ITP3Logger logger)
+    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, string initFile, ITP3Logger logger)
     {
         logger.LogInformation("Starting server.");
 
 
-        var initService = new InitService(bootFile);
+        var initService = new InitService(initFile);
         var listOfServices = new List<IService>()
         {
             initService,

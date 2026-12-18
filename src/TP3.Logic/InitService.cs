@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol;
@@ -8,28 +9,27 @@ using TP3.Service.FileSystem;
 
 public class InitService : BaseDirectoryNode, IService
 {
-    private readonly string bootFile;
+    private readonly string defaultInitFile;
+    private string? initFile;
     private IAgent? agent;
 
-    public InitService(string? bootFile = null) : base("init-service")
+    public InitService(string? initFile = null) : base("init-service")
     {
-        this.bootFile = Path.GetFullPath(bootFile ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TP3", "boot"));
-        this.Meta(MetaField.Description, "Bootstrap the config namespace and run its initialization script. Use control/meta-get to inspect command documentation.");
+        defaultInitFile = Path.GetFullPath(initFile ?? Path.Combine(AppContext.BaseDirectory, "init"));
+        this.Meta(MetaField.Description, "Load and run the initialization script. Use control/meta-get to inspect command documentation.");
         var control = new BaseDirectoryNode("control");
         control.Meta(MetaField.Description, "Startup commands. Write input, then read the response to execute.");
         control.AddChild(new BootCommand(this)
             .Meta(MetaField.Description,
-                "Read a bootstrap file containing a config directory path and expose it read-only at /config. " +
-                "Create missing bootstrap and init files without overwriting existing files. " +
-                "Input: optional bootstrap file path as text; empty uses the configured default. " +
-                "Relative config paths are resolved relative to the bootstrap file. " +
-                "Running again replaces the /config mount. Output: Boot complete.")
-            .Meta(MetaField.Arguments, "[bootstrap file path] (optional; empty uses the configured default)")
+                "Select an init script on the host filesystem, creating a default script when it is missing. " +
+                "Input: optional init file path as text; empty uses the configured default next to the executable. " +
+                "Running boot again selects a different script for init. Output: Boot complete.")
+            .Meta(MetaField.Arguments, "[init file path] (optional; empty uses the configured default)")
             .Meta(MetaField.SampleOutput, "Boot complete."));
         control.AddChild(new InitCommand(this)
             .Meta(MetaField.Description,
-                "Execute /config/init after boot. Each nonempty, non-comment line contains a TP3 command path " +
+                "Execute the host init script selected by boot. The default script binds itself at /config/init. " +
+                "Each nonempty, non-comment line contains a TP3 command path or bind " +
                 "followed by optional text input. Commands run in order; an error stops execution. " +
                 "Input: empty text. Running again repeats the script. " +
                 "Output: command responses followed by Init complete.")
@@ -49,34 +49,19 @@ public class InitService : BaseDirectoryNode, IService
     public Task Stop() => Task.CompletedTask;
     public void Dispose() { }
 
-    public async Task RunBoot(string? source = null)
+    public Task RunBoot(string? source = null)
     {
-        var currentAgent = agent ?? throw new InvalidOperationException("Init service must be initialized before boot.");
-        var path = Path.GetFullPath(string.IsNullOrWhiteSpace(source) ? bootFile : source);
+        _ = agent ?? throw new InvalidOperationException("Init service must be initialized before boot.");
+        var path = Path.GetFullPath(string.IsNullOrWhiteSpace(source) ? defaultInitFile : source);
         var parent = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(parent);
-        CreateIfMissing(path, "config\n");
-
-        var directory = (await File.ReadAllTextAsync(path, new UTF8Encoding(false, true))).Trim();
-        if (directory.Length == 0)
-            throw new InvalidOperationException($"Boot file '{path}' does not specify a config directory.");
-
-        var configPath = Path.GetFullPath(directory, parent);
-        Directory.CreateDirectory(configPath);
-        CreateIfMissing(Path.Combine(configPath, "init"), "");
-        var config = new FileSystemNode(configPath, $"fs:{Guid.NewGuid():N}") { Name = "config" };
-
-        var namespaces = currentAgent.GetTrunk().Children?.FirstOrDefault(c => c.Name == "name-spaces") as BaseDirectoryNode
-            ?? throw new InvalidOperationException("Namespace directory is not available.");
-        lock (namespaces)
+        if (!File.Exists(path))
         {
-            var existing = namespaces.Children!.FirstOrDefault(c => string.Equals(c.Name, "posix", StringComparison.OrdinalIgnoreCase));
-            if (existing is null)
-                namespaces.AddChild(new PosixNode());
-            else if (existing.NodeType != NodeType.Directory)
-                throw new InvalidOperationException("The posix namespace is not a directory.");
+            var sourcePath = FileSystemService.ToServicePath(path);
+            CreateIfMissing(path, $"#####\n# TP3\n#####\nbind {JsonSerializer.Serialize(sourcePath)} /config/init\n");
         }
-        currentAgent.MountRoot(config);
+        initFile = path;
+        return Task.CompletedTask;
     }
 
     private static void CreateIfMissing(string path, string content)
@@ -95,31 +80,8 @@ public class InitService : BaseDirectoryNode, IService
     public async Task RunInit(TextWriter output)
     {
         var currentAgent = agent ?? throw new InvalidOperationException("Init service must be initialized before init.");
-        var config = currentAgent.GetTrunk().Children?.FirstOrDefault(node => node.Name == "config")
-            ?? throw new InvalidOperationException("Config is not mounted. Run boot first.");
-        var init = config.Children?.SingleOrDefault(node => node.Name == "init")
-            ?? throw new InvalidOperationException("The configuration source has no init script.");
-        var scriptStream = await init.Get() ?? throw new InvalidOperationException("The init script is not readable.");
-        using var script = new MemoryStream();
-        try
-        {
-            await scriptStream.Open();
-            ulong offset = 0;
-            while (true)
-            {
-                var bytes = await scriptStream.Read(offset, 16384);
-                if (bytes.Length == 0) break;
-                await script.WriteAsync(bytes);
-                offset += (ulong)bytes.Length;
-            }
-        }
-        finally
-        {
-            scriptStream.Close();
-        }
-
-        script.Position = 0;
-        using var reader = new StreamReader(script, new UTF8Encoding(false, true));
+        var path = initFile ?? throw new InvalidOperationException("No init script is selected. Run boot first.");
+        using var reader = new StringReader(await File.ReadAllTextAsync(path, new UTF8Encoding(false, true)));
         var lineNumber = 0;
         while (await reader.ReadLineAsync() is { } line)
         {
@@ -127,21 +89,21 @@ public class InitService : BaseDirectoryNode, IService
             var text = line.Trim();
             if (text.Length == 0 || text.StartsWith('#')) continue;
             var separator = text.IndexOfAny([' ', '\t']);
-            var path = separator < 0 ? text : text[..separator];
+            var commandPath = separator < 0 ? text : text[..separator];
             var arguments = separator < 0 ? "" : text[(separator + 1)..].TrimStart();
-            var segments = TP3Path.Split(path);
+            var segments = TP3Path.Split(commandPath == "bind" ? "/name-spaces/control/bind" : commandPath);
             if (segments.Length == 0)
                 throw new InvalidOperationException($"Init script line {lineNumber}: command path is empty.");
             var node = currentAgent.GetTrunk();
             foreach (var segment in segments)
                 node = node.Children?.FirstOrDefault(child => child.Name.Equals(segment, StringComparison.OrdinalIgnoreCase))
-                    ?? throw new InvalidOperationException($"Init script line {lineNumber}: command '{path}' not found.");
+                    ?? throw new InvalidOperationException($"Init script line {lineNumber}: command '{commandPath}' not found.");
             if (node.NodeType != NodeType.Command)
-                throw new InvalidOperationException($"Init script line {lineNumber}: '{path}' is not a command.");
+                throw new InvalidOperationException($"Init script line {lineNumber}: '{commandPath}' is not a command.");
             if (node is InitCommand)
                 throw new InvalidOperationException($"Init script line {lineNumber}: init cannot invoke itself.");
 
-            var command = await node.Get() ?? throw new InvalidOperationException($"Init script line {lineNumber}: command '{path}' cannot be opened.");
+            var command = await node.Get() ?? throw new InvalidOperationException($"Init script line {lineNumber}: command '{commandPath}' cannot be opened.");
             try
             {
                 await command.Open();

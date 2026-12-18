@@ -28,7 +28,7 @@ public class Agent : IAgent
         this.ServiceManager = new ServiceManager(this, services ?? Array.Empty<IService>(), logger);
         this.Services = new List<IService>(services ?? Array.Empty<IService>());
         this.MessageHandler = new MessageHandler(this, this.router, logger);
-        this.NameSpaces = new NameSpaces();
+        this.NameSpaces = new NameSpaces(this);
         this.trunk = new Trunk(this.ServiceManager.GetServices(), this.NameSpaces);
     }
 
@@ -98,5 +98,4 @@ public class Agent : IAgent
         return this.T;
     }
 
-    public void MountRoot(INode node) => this.trunk.Mount(node);
 }

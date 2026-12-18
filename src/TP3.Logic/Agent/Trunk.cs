@@ -1,26 +1,15 @@
 using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol.Base;
+using TP3.Protocol.Crud;
 
 namespace TP3.Agent.Logic.Agent;
 
-/// <summary>
-/// this is the place where all streams will be availble
-/// covering:
-///  storage 
-///  events (incl. events that allow to start compute) like bus of events
-///  stream (incl. multimedia streams)
-/// each stream should provide metadata, 
-///  r or w what is there, where is it, what is the transport
-///  is 
-///  
-/// </summary>
-public class Trunk : INode
+public partial class Trunk : INode
 {
-    private IList<IService> services;
-
-    private INode nameSpaces;
-    private readonly Dictionary<string, INode> mounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IList<IService> services;
+    private readonly INode nameSpaces;
+    private readonly Binding root = new();
     private readonly object sync = new();
 
     public Trunk(IList<IService> services, INode nameSpaces)
@@ -30,38 +19,91 @@ public class Trunk : INode
     }
 
     public string Id => "/";
-
     public string Name => "/";
-
     public NodeType NodeType => NodeType.Directory;
+    public ulong Length => 0;
+    public Task<ITP3DataStream?> Get() => Task.FromResult<ITP3DataStream?>(null);
 
-    public IEnumerable<INode>? Children
+    public IEnumerable<INode>? Children => ProjectChildren(
+        [new BaseDirectoryNode("services", "services", services.Cast<INode>().ToList()), nameSpaces], root);
+
+    public void Bind(string source, string destination)
     {
-        get
+        var sourcePath = ParseAbsolutePath(source);
+        var destinationPath = ParseAbsolutePath(destination);
+        if (destinationPath.Length == 0)
+            throw new ArgumentException("Binding over the namespace root is not supported.");
+
+        lock (sync)
         {
-            lock (sync)
+            var sourceNode = Resolve(sourcePath)
+                ?? throw new InvalidOperationException($"Source '{source}' does not exist.");
+            var parent = (INode)this;
+            for (var i = 0; i < destinationPath.Length - 1; i++)
             {
-                return new INode[] { new BaseDirectoryNode("services", "services", services.Cast<INode>().ToList()), nameSpaces }
-                    .Concat(mounts.Values).ToArray();
+                var child = parent.Children?.FirstOrDefault(n => n.Name.Equals(destinationPath[i], StringComparison.OrdinalIgnoreCase));
+                if (child is null)
+                    break;
+                if (child.NodeType != NodeType.Directory)
+                    throw new InvalidOperationException($"Destination parent '{destinationPath[i]}' is not a directory.");
+                parent = child;
             }
+
+            var existing = Resolve(destinationPath);
+            if (existing is not null && (existing.NodeType == NodeType.Directory) != (sourceNode.NodeType == NodeType.Directory))
+                throw new InvalidOperationException("Source and destination must both be directories or both be non-directories.");
+
+            var binding = root;
+            foreach (var segment in destinationPath)
+            {
+                if (!binding.Children.TryGetValue(segment, out var next))
+                {
+                    next = new Binding();
+                    binding.Children.Add(segment, next);
+                }
+                binding = next;
+            }
+            binding.Node = sourceNode;
+            binding.Children.Clear();
         }
     }
 
-    public void Mount(INode node)
+    private static string[] ParseAbsolutePath(string path)
     {
-        ArgumentNullException.ThrowIfNull(node);
-        if (string.IsNullOrWhiteSpace(node.Name) || node.Name is "." or ".." || node.Name.Contains('/') || node.Name.Contains('\\'))
-            throw new ArgumentException("Invalid root node name.", nameof(node));
-        if (node.Name.Equals("services", StringComparison.OrdinalIgnoreCase) || node.Name.Equals(nameSpaces.Name, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Root node '{node.Name}' is reserved.");
-        lock (sync)
-            mounts[node.Name] = node;
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/'))
+            throw new ArgumentException("Namespace paths must be absolute.");
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        _ = TP3Path.Join(segments);
+        return segments;
     }
 
-    public ulong Length => throw new NotImplementedException();
-
-    public async Task<ITP3DataStream?> Get()
+    private INode? Resolve(IEnumerable<string> path)
     {
-        return null;
+        INode? node = this;
+        foreach (var segment in path)
+        {
+            node = node?.Children?.FirstOrDefault(child => child.Name.Equals(segment, StringComparison.OrdinalIgnoreCase));
+            if (node is null) return null;
+        }
+        return node;
+    }
+
+    private INode[] ProjectChildren(IEnumerable<INode>? children, Binding binding)
+    {
+        lock (sync)
+        {
+            var remaining = new Dictionary<string, Binding>(binding.Children, StringComparer.OrdinalIgnoreCase);
+            var result = new List<INode>();
+            foreach (var child in children ?? [])
+            {
+                if (remaining.Remove(child.Name, out var mount))
+                    result.Add(new ProjectedNode(this, child.Name, mount.Node ?? child, mount));
+                else
+                    result.Add(child);
+            }
+            foreach (var (name, mount) in remaining)
+                result.Add(new ProjectedNode(this, name, mount.Node ?? mount.Directory(name), mount));
+            return result.ToArray();
+        }
     }
 }

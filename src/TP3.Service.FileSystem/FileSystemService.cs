@@ -2,6 +2,7 @@
 using TP3.Interfaces;
 using TP3.Protocol;
 using TP3.Protocol.Base;
+using TP3.Protocol.Crud;
 
 namespace TP3.Service.FileSystem;
 
@@ -34,6 +35,18 @@ It allows you to navigate through directories and access files. Uses access to f
 
 #warning TODO: We need: Create, Delete
     public INode Control { get; private set; } = null!;
+
+    public static string ToServicePath(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(fullPath) ?? throw new ArgumentException("Path has no filesystem root.", nameof(path));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var drive = DriveInfo.GetDrives().FirstOrDefault(d => string.Equals(d.Name, root, comparison))
+            ?? throw new InvalidOperationException($"Filesystem root '{root}' is not exposed by the filesystem service.");
+        var relative = Path.GetRelativePath(root, fullPath);
+        var segments = relative == "." ? [] : relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        return "/" + TP3Path.Join(new[] { "services", "filesystem", "state", StateNode.DriveName(drive.Name) }.Concat(segments));
+    }
 
 
     public INode Events { get; private set; } = null!;

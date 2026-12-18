@@ -1,12 +1,14 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using FakeItEasy;
 using TP3.Agent.Logic.Protocol;
 using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol;
 using TP3.Protocol.Base;
+using TP3.Service.FileSystem;
 using TP3.Service.Remote;
 using Tp3Agent = TP3.Agent.Logic.Agent.Agent;
 
@@ -21,9 +23,9 @@ public class InitServiceTests
         var init = new InitService(configuration.BootPath);
 
         var bootDescription = await RunCommand(init, "meta-get", "Description control boot");
-        Assert.Contains("read-only at /config", bootDescription);
-        Assert.Contains("optional bootstrap file path", bootDescription);
-        Assert.Contains("boot", await RunCommand(init, "meta-get", "Arguments control boot"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("init script", bootDescription);
+        Assert.Contains("optional init file path", bootDescription);
+        Assert.Contains("init file", await RunCommand(init, "meta-get", "Arguments control boot"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Boot complete.", await RunCommand(init, "meta-get", "SampleOutput control boot"));
 
         var initDescription = await RunCommand(init, "meta-get", "Description control init");
@@ -35,17 +37,20 @@ public class InitServiceTests
     }
 
     [Fact]
-    public async Task BootCreatesFilesAndMountsReadOnlyConfigAtRoot()
+    public async Task BootCreatesScriptAndInitBindsItReadOnly()
     {
         using var configuration = new TestConfiguration();
         var init = new InitService(configuration.BootPath);
-        using var agent = new Tp3Agent(services: [init]);
+        using var agent = new Tp3Agent(services: [init, new FileSystemService()]);
         await agent.Init();
         await Assert.ThrowsAsync<InvalidOperationException>(() => init.RunInit(TextWriter.Null));
 
         Assert.Contains("Boot complete.", await RunCommand(init, "boot"));
-        Assert.Equal("config\n", await File.ReadAllTextAsync(configuration.BootPath));
-        Assert.Equal("", await File.ReadAllTextAsync(configuration.InitPath));
+        var script = await File.ReadAllTextAsync(configuration.BootPath);
+        Assert.Contains("# TP3", script);
+        Assert.Contains("bind ", script);
+        Assert.DoesNotContain(agent.GetTrunk().Children!, node => node.Name == "config");
+        await init.RunInit(TextWriter.Null);
         var config = agent.GetTrunk().Children!.Single(node => node.Name == "config");
         var file = (await config.Children!.Single(node => node.Name == "init").Get())!;
         try
@@ -58,17 +63,24 @@ public class InitServiceTests
             file.Close();
         }
 
-        await File.WriteAllTextAsync(configuration.InitPath, "# existing");
         await RunCommand(init, "boot");
-        Assert.Equal("# existing", await File.ReadAllTextAsync(configuration.InitPath));
+        Assert.Equal(script, await File.ReadAllTextAsync(configuration.BootPath));
+        await init.RunInit(TextWriter.Null);
         Assert.Single(agent.GetTrunk().Children!, node => node.Name == "config");
 
         var otherBoot = Path.Combine(configuration.Root, "alternate boot");
-        await File.WriteAllTextAsync(otherBoot, "other config\n");
         await RunCommand(init, "boot", otherBoot);
-        Assert.True(File.Exists(Path.Combine(configuration.Root, "other config", "init")));
+        Assert.True(File.Exists(otherBoot));
+        await init.RunInit(TextWriter.Null);
         var mounted = agent.GetTrunk().Children!.Single(node => node.Name == "config");
-        Assert.NotSame(config, mounted);
+        var mountedFile = mounted.Children!.Single(node => node.Name == "init");
+        var mountedStream = (await mountedFile.Get())!;
+        try
+        {
+            await mountedStream.Open();
+            Assert.Equal(await File.ReadAllTextAsync(otherBoot), Encoding.UTF8.GetString(await mountedStream.Read(0, 4096)));
+        }
+        finally { mountedStream.Close(); }
     }
 
     [Fact]
@@ -80,15 +92,31 @@ public class InitServiceTests
         using var agent = new Tp3Agent(services: [init, example]);
         await agent.Init();
         await init.RunBoot();
-        await File.WriteAllTextAsync(configuration.InitPath, "# startup\n/services/example/control/record hello world\n");
+        await File.WriteAllTextAsync(configuration.BootPath, "# startup\n/services/example/control/record hello world\n");
         using var output = new StringWriter();
         await init.RunInit(output);
         Assert.Equal(new[] { "hello world" }, example.Inputs);
 
-        await File.WriteAllTextAsync(configuration.InitPath, "/services/example/control/record updated\n");
+        await File.WriteAllTextAsync(configuration.BootPath, "/services/example/control/record updated\n");
         Assert.Contains("Init complete.", await RunCommand(init, "init"));
         Assert.Equal(new[] { "hello world", "updated" }, example.Inputs);
         await Assert.ThrowsAsync<ArgumentException>(() => RunCommand(init, "init", "unexpected"));
+    }
+
+    [Fact]
+    public async Task InitCanBindAndExecuteAServiceCommand()
+    {
+        using var configuration = new TestConfiguration();
+        var init = new InitService(configuration.BootPath);
+        var example = new ExampleService();
+        using var agent = new Tp3Agent(services: [init, example]);
+        await agent.Init();
+        await init.RunBoot();
+        await File.WriteAllTextAsync(configuration.BootPath,
+            "bind /services/example/control/record /bin/record\n/bin/record hello");
+
+        await init.RunInit(TextWriter.Null);
+        Assert.Equal(new[] { "hello" }, example.Inputs);
     }
 
     [Fact]
@@ -99,18 +127,47 @@ public class InitServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => init.RunBoot());
         using var agent = new Tp3Agent(services: [init]);
         await agent.Init();
-        await File.WriteAllTextAsync(configuration.BootPath, "  ");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => init.RunBoot());
-        Assert.DoesNotContain(agent.GetTrunk().Children!, node => node.Name == "config");
-
-        await File.WriteAllTextAsync(configuration.BootPath, "config");
         await init.RunBoot();
-        await File.WriteAllTextAsync(configuration.InitPath, "/services/missing/control/run");
+        await File.WriteAllTextAsync(configuration.BootPath, "/services/missing/control/run");
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => init.RunInit(TextWriter.Null));
         Assert.Contains("line 1", error.Message);
-        await File.WriteAllTextAsync(configuration.InitPath, "/services/init-service/control/init");
+        await File.WriteAllTextAsync(configuration.BootPath, "/services/init-service/control/init");
         error = await Assert.ThrowsAsync<InvalidOperationException>(() => init.RunInit(TextWriter.Null));
         Assert.Contains("cannot invoke itself", error.Message);
+    }
+
+    [Fact]
+    public async Task SharedBindingsExposeFilesAndDirectoriesAndReplaceCompatibleTargets()
+    {
+        using var configuration = new TestConfiguration();
+        var first = Path.Combine(configuration.Root, "first file");
+        var second = Path.Combine(configuration.Root, "second file");
+        await File.WriteAllTextAsync(first, "one");
+        await File.WriteAllTextAsync(second, "two");
+        using var agent = new Tp3Agent(services: [new FileSystemService()]);
+        await agent.Init();
+        var bind = agent.NameSpaces;
+        var firstPath = FileSystemService.ToServicePath(first);
+        var secondPath = FileSystemService.ToServicePath(second);
+        var directoryPath = FileSystemService.ToServicePath(configuration.Root);
+
+        Assert.Contains("Bind complete.", await RunCommand(bind, "bind", $"{JsonSerializer.Serialize(firstPath)} /config/init"));
+        Assert.Equal("one", await ReadFile(agent.GetTrunk(), "config", "init"));
+        await RunCommand(bind, "bind", $"{JsonSerializer.Serialize(secondPath)} /config/init");
+        Assert.Equal("two", await ReadFile(agent.GetTrunk(), "config", "init"));
+        await RunCommand(bind, "bind", $"{JsonSerializer.Serialize(directoryPath)} /files");
+        Assert.Equal("one", await ReadFile(agent.GetTrunk(), "files", "first file"));
+        await RunCommand(bind, "bind", $"{JsonSerializer.Serialize(secondPath)} /files/alias");
+        Assert.Equal("two", await ReadFile(agent.GetTrunk(), "files", "alias"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunCommand(bind, "bind", $"{JsonSerializer.Serialize(directoryPath)} /config/init"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunCommand(bind, "bind", $"{JsonSerializer.Serialize(firstPath)} /config/init/child"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunCommand(bind, "bind", "/does-not-exist /missing"));
+        await Assert.ThrowsAsync<ArgumentException>(() => RunCommand(bind, "bind", "relative /missing"));
+        await Assert.ThrowsAsync<ArgumentException>(() => RunCommand(bind, "bind", "\"/unterminated /missing"));
+        await Assert.ThrowsAsync<ArgumentException>(() => RunCommand(bind, "bind", "/only-one-path"));
+        Assert.Equal("two", await ReadFile(agent.GetTrunk(), "config", "init"));
+        Assert.Contains("shared namespace", await RunCommand(bind, "meta-get", "Description control bind"));
     }
 
     [Theory]
@@ -132,7 +189,7 @@ public class InitServiceTests
             using var agent = new Tp3Agent(services: [init, remotes, example]);
             await agent.Init();
             await init.RunBoot();
-            await File.WriteAllTextAsync(configuration.InitPath,
+            await File.WriteAllTextAsync(configuration.BootPath,
                 $"/services/remotes/control/attach tcp 127.0.0.1 {port}\n/services/example/control/record continued");
             using var output = new StringWriter();
             await init.RunInit(output);
@@ -149,9 +206,9 @@ public class InitServiceTests
         }
     }
 
-    private static async Task<string> RunCommand(InitService init, string name, string input = "")
+    private static async Task<string> RunCommand(INode service, string name, string input = "")
     {
-        var command = init.Children!.Single(node => node.Name == "control").Children!.Single(node => node.Name == name);
+        var command = service.Children!.Single(node => node.Name == "control").Children!.Single(node => node.Name == name);
         var stream = (await command.Get())!;
         try
         {
@@ -165,11 +222,25 @@ public class InitServiceTests
         }
     }
 
+    private static async Task<string> ReadFile(INode root, params string[] segments)
+    {
+        var node = root;
+        foreach (var segment in segments)
+            node = node.Children!.Single(child => child.Name == segment);
+        var stream = (await node.Get())!;
+        try
+        {
+            await stream.Open();
+            return Encoding.UTF8.GetString(await stream.Read(0, 4096));
+        }
+        finally { stream.Close(); }
+    }
+
     private sealed class TestConfiguration : IDisposable
     {
-        public string Root { get; } = Path.Combine(Path.GetTempPath(), $"tp3-config-{Guid.NewGuid():N}");
-        public string BootPath => Path.Combine(Root, "boot");
-        public string InitPath => Path.Combine(Root, "config", "init");
+        public string Root { get; } = Path.Combine(Path.GetTempPath(),
+            OperatingSystem.IsWindows() ? $"tp3 config {Guid.NewGuid():N}" : $" tp3 config {Guid.NewGuid():N} ");
+        public string BootPath => Path.Combine(Root, "init");
         public TestConfiguration() => Directory.CreateDirectory(Root);
         public void Dispose() => Directory.Delete(Root, recursive: true);
     }

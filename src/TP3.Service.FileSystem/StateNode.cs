@@ -27,12 +27,18 @@ public class StateNode : BaseNodeWithMeta
             {
                 var normalized = drive.Name.TrimEnd(Path.DirectorySeparatorChar);
                 var qid = $"fs:{normalized}:{Guid.NewGuid():N}";
-                yield return new FileSystemNode(drive.Name, qid);
+                var node = new FileSystemNode(drive.Name, qid);
+                if (drive.Name == Path.GetPathRoot(drive.Name))
+                    node.Name = DriveName(drive.Name);
+                yield return node;
             }
         }
     }
 
     public override ulong Length => 0;
+
+    internal static string DriveName(string path) =>
+        OperatingSystem.IsWindows() ? path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) : "root";
 
     public override Task<ITP3DataStream?> Get()
     {
