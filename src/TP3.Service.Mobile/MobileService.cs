@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TP3.Interfaces;
 using TP3.Protocol;
 using TP3.Protocol.Base;
@@ -10,8 +9,14 @@ public sealed class MobileService : BaseDirectoryNode, IService
     public MobileService(Func<string, string, Task> sendSms) : base("mobile")
     {
         ArgumentNullException.ThrowIfNull(sendSms);
+        this.Meta(MetaField.Description, "Send SMS messages from the mobile device.");
         var control = new BaseDirectoryNode("control");
-        control.AddChild(new SendSms(sendSms));
+        control.Meta(MetaField.Description, "Mobile SMS commands. Write the request, then read the response to execute.");
+        control.AddChild(new SendSms(sendSms)
+            .Meta(MetaField.Description, "Send an SMS. Input: recipient number followed by whitespace and the message text. Leading whitespace before the recipient and message is ignored. Output: submission status; delivery is not confirmed.")
+            .Meta(MetaField.Arguments, "+1234567890 Hello world")
+            .Meta(MetaField.SampleOutput, "SMS submitted to Android; delivery is not confirmed."));
+        this.AddMetaNodes(control);
         AddChild(control);
     }
 
@@ -24,22 +29,21 @@ public sealed class MobileService : BaseDirectoryNode, IService
     {
         protected override async Task HandleStreamCommand(Stream input, Stream output)
         {
-            var request = await JsonSerializer.DeserializeAsync<SmsRequest>(input);
-            if (request is null || string.IsNullOrWhiteSpace(request.To) || string.IsNullOrWhiteSpace(request.Message))
-                throw new ArgumentException("SMS requires non-empty 'to' and 'message' fields.");
+            using var reader = new StreamReader(input, leaveOpen: true);
+            var request = (await reader.ReadToEndAsync()).TrimStart();
+            var separator = 0;
+            while (separator < request.Length && !char.IsWhiteSpace(request[separator]))
+                separator++;
 
-            await sendSms(request.To, request.Message);
+            var to = request[..separator];
+            var message = request[separator..].TrimStart();
+            if (string.IsNullOrWhiteSpace(to) || string.IsNullOrWhiteSpace(message))
+                throw new ArgumentException("SMS requires a recipient number followed by message text.");
+
+            await sendSms(to, message);
             using var writer = new StreamWriter(output, leaveOpen: true);
             await writer.WriteAsync("SMS submitted to Android; delivery is not confirmed.");
         }
     }
 
-    private sealed class SmsRequest
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("to")]
-        public string? To { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("message")]
-        public string? Message { get; set; }
-    }
 }
