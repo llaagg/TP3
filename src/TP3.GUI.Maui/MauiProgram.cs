@@ -46,7 +46,8 @@ public static class MauiProgram
 			});
 		builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
 #if ANDROID
-		builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(AndroidSmsSender.Send));
+		builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(
+			AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, AndroidSmsSender.GetSimCards, AndroidSmsSender.AuthorizeSimCards));
 #endif
 		builder.Services.AddSingleton<IService, InitService>();
 
