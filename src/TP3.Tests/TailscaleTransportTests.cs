@@ -20,16 +20,22 @@ public class TailscaleTransportTests
     }
 
     [Theory]
-    [InlineData("read", true)]
-    [InlineData("run", true)]
-    [InlineData("list", true)]
-    [InlineData("read", false)]
-    public async Task CliCommandsConnectAndExchangeMessages(string command, bool specifyHost)
+    [InlineData("read", true, false)]
+    [InlineData("run", true, false)]
+    [InlineData("list", true, false)]
+    [InlineData("read", false, false)]
+    [InlineData("read", true, true)]
+    [InlineData("run", true, true)]
+    [InlineData("list", true, true)]
+    [InlineData("shell", true, true)]
+    [InlineData("read", false, true)]
+    public async Task CliCommandsConnectAndExchangeMessages(string command, bool specifyHost, bool optionsFirst)
     {
         var protocol = A.Fake<ITP3Transport>();
         using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 1234);
         await transport.Init(protocol);
         var received = new List<TP3Message.PayloadOneofCase>();
+        string? commandInput = null;
         A.CallTo(() => protocol.Route(A<INetworkPipe>._, A<TP3Message>._))
             .ReturnsLazily((INetworkPipe session, TP3Message request) =>
             {
@@ -59,6 +65,7 @@ public class TailscaleTransportTests
                         response.ReadResponse = new TP3ReadResponse { Data = ByteString.CopyFrom(data) };
                         break;
                     case TP3Message.PayloadOneofCase.WriteRequest:
+                        commandInput = request.WriteRequest.Data.ToStringUtf8();
                         response.WriteResponse = new TP3WriteResponse();
                         break;
                     default:
@@ -72,26 +79,32 @@ public class TailscaleTransportTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            var args = new List<string> { command };
-            if (command != "list")
+            var args = new List<string>();
+            var options = new List<string> { specifyHost ? "--port" : "--ipc-port", ((IPEndPoint)listener.LocalEndpoint).Port.ToString(), "--wait-for-server", "3" };
+            if (specifyHost)
+            {
+                options.AddRange(new[] { "--host", "localhost" });
+            }
+            if (optionsFirst) args.AddRange(options);
+            args.Add(command);
+            if (command is "read" or "run")
             {
                 args.Add("/file");
             }
-            args.AddRange(new[] { specifyHost ? "--port" : "--ipc-port", ((IPEndPoint)listener.LocalEndpoint).Port.ToString() });
-            if (specifyHost)
-            {
-                args.AddRange(new[] { "--host", "localhost" });
-            }
+            if (!optionsFirst) args.AddRange(options);
+            if (command == "run") args.AddRange(new[] { "--", "--host", "argument" });
             var cli = TP3.CLI.CLI.RunAsync(args.ToArray());
             using var server = await listener.AcceptTcpClientAsync(timeout.Token);
             var handler = transport.HandleClientAsync(server.GetStream());
             Assert.Equal(0, await cli.WaitAsync(timeout.Token));
             await handler.WaitAsync(timeout.Token);
             Assert.Contains(TP3Message.PayloadOneofCase.AttachRequest, received);
-            Assert.Contains(TP3Message.PayloadOneofCase.ReadRequest, received);
+            if (command != "shell")
+                Assert.Contains(TP3Message.PayloadOneofCase.ReadRequest, received);
             if (command == "run")
             {
                 Assert.Contains(TP3Message.PayloadOneofCase.WriteRequest, received);
+                Assert.Equal("--host argument" + Environment.NewLine, commandInput);
             }
         }
         finally

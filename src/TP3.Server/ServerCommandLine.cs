@@ -53,7 +53,9 @@ public static class ServerCommandLine
         logger.LogInformation("Starting server.");
 
 
-        var initService = new InitService(initFile);
+        logger.LogInformation("Running boot...");
+        var selectedInitFile = Boot.Run(initFile, logger);
+        var initService = new InitService(selectedInitFile);
         var listOfServices = new List<IService>()
         {
             initService,
@@ -82,8 +84,6 @@ public static class ServerCommandLine
         logger.LogInformation("Initializing agent host...");
         await ah.Init();
 
-        logger.LogInformation("Running boot...");
-        await initService.RunBoot();
         logger.LogInformation("Running init...");
         await initService.RunInit(Console.Out);
 

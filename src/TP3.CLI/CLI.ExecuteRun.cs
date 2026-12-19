@@ -18,9 +18,6 @@ public static partial class CLI
     {
         var runCommand = new Command("run", "Run TP3 command node by path")
         {
-            ipcPortOption,
-            hostOption,
-            bePatientAndWaitForServer,
             logLevel,
             commandPath,
             commandArgs

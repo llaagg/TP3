@@ -1,8 +1,8 @@
-using System.Text.Json;
 using TP3.Agent.Logic.Agent;
 using TP3.Interfaces;
 using TP3.Protocol;
 using TP3.Protocol.Base;
+using TP3.Protocol.Crud;
 
 namespace TP3.Logic.Templates;
 
@@ -16,7 +16,7 @@ internal class NameSpaces : BaseDirectoryNode, IService
             .Meta(MetaField.Description,
                 "Bind an existing TP3 file or directory to another absolute path in the shared namespace. " +
                 "Missing destination directories are created; an existing destination is replaced and must have a compatible type. " +
-                "Input: source and destination paths separated by whitespace. Paths containing spaces may be JSON-quoted. " +
+                "Input: source and destination paths separated by whitespace. Paths may be double-quoted with backslash escapes. " +
                 "Output: Bind complete.")
             .Meta(MetaField.Arguments, "<source> <destination>")
             .Meta(MetaField.SampleOutput, "Bind complete."));
@@ -45,42 +45,6 @@ internal class NameSpaces : BaseDirectoryNode, IService
             await writer.WriteAsync("Bind complete.\n");
         }
 
-        protected override string[] ParseArgs(string input)
-        {
-            var result = new List<string>();
-            var i = 0;
-            while (i < input.Length)
-            {
-                if (char.IsWhiteSpace(input[i]))
-                {
-                    i++;
-                    continue;
-                }
-
-                var start = i;
-                if (input[i] == '"')
-                {
-                    i++;
-                    while (i < input.Length && input[i] != '"')
-                    {
-                        if (input[i] == '\\') i++;
-                        i++;
-                    }
-                    if (i >= input.Length)
-                        throw new ArgumentException("Unterminated quoted path.");
-                    i++;
-                    if (i < input.Length && !char.IsWhiteSpace(input[i]))
-                        throw new ArgumentException("Quoted paths must be separated by whitespace.");
-                    result.Add(JsonSerializer.Deserialize<string>(input[start..i])
-                        ?? throw new ArgumentException("Path cannot be null."));
-                }
-                else
-                {
-                    while (i < input.Length && !char.IsWhiteSpace(input[i])) i++;
-                    result.Add(input[start..i]);
-                }
-            }
-            return result.ToArray();
-        }
+        protected override string[] ParseArgs(string input) => TP3PathArguments.Parse(input);
     }
 }
