@@ -18,9 +18,6 @@ public static partial class CLI
     {
         var readCommand = new Command("read", "Read file or command output at TP3 path")
         {
-            ipcPortOption,
-            hostOption,
-            bePatientAndWaitForServer,
             logLevel,
             singlePath
         };

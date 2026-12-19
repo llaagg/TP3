@@ -7,7 +7,7 @@ public static partial class CLI
 {
     public static Task<int> RunAsync(string[] args)
     {
-        var ipcPortOption = new Option<int>(new[] { "--ipc-port", "-i", "--port", "-p" }, () => 5001, "TP3 server port to connect to");
+        var ipcPortOption = new Option<int>(new[] { "--ipc-port", "-i", "--port", "-p" }, () => 5000, "TP3 server port to connect to");
         var hostOption = new Option<string>("--host", () => "127.0.0.1", "TP3 server address or Tailscale MagicDNS name");
         var bePatientAndWaitForServer = new Option<int>(new[] { "--wait-for-server", "-w" }, () => 60, "Connection timeout in seconds (0 disables the timeout)");
         var path = new Argument<string?>("path", () => null, "Path to walk in the IPC server, segments separated by /");
@@ -32,6 +32,9 @@ public static partial class CLI
             runCommand,  // run command
             ShellCommand(ipcPortOption, hostOption, bePatientAndWaitForServer, logLevel), // terminal
         };
+        rootCommand.AddGlobalOption(ipcPortOption);
+        rootCommand.AddGlobalOption(hostOption);
+        rootCommand.AddGlobalOption(bePatientAndWaitForServer);
 
         rootCommand.SetHandler(() =>
         {
@@ -49,9 +52,6 @@ public static partial class CLI
     {
         var termCommand = new Command("shell", "Start a terminal session with the TP3 server")
         {
-            ipcPortOption,
-            hostOption,
-            bePatientAndWaitForServer,
             logLevel
         };
 
@@ -70,9 +70,6 @@ public static partial class CLI
         var listCommand = new Command("list", "List the contents of a folder in the TP3 server")
         {
             logLevel,
-            ipcPortOption,
-            hostOption,
-            bePatientAndWaitForServer,
             enableEmoted,
             path,
         };

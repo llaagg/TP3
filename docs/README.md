@@ -189,14 +189,16 @@ MagicDNS name and the port supplied to `--tailscale-port`:
 
 ```sh
 dotnet run --project src/TP3.Server -- run --tailscale-port 5000
-dotnet run --project src/TP3.CLI -- list --host tp3-MACHINE_NAME --port 5000
-dotnet run --project src/TP3.CLI -- read /path/to/file --host tp3-MACHINE_NAME --port 5000
-dotnet run --project src/TP3.CLI -- run /path/to/command --host tp3-MACHINE_NAME --port 5000
+dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 list
+dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 read /path/to/file
+dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 run /path/to/command
 ```
 
 The CLI uses the machine's existing Tailscale connection; it does not join the tailnet itself.
-Without `--host`, it continues to connect to local IPC on port 5001. `--ipc-port` and `-i`
+Without `--host`, it connects to localhost on port 5000 by default. `--ipc-port` and `-i`
 remain aliases for `--port`. Access is subject to the tailnet's access policies.
+The global `--host`, `--port` and `--wait-for-server` options can appear before
+or after the CLI command. Use `--` to pass option-like arguments to a `run` node.
 
 ## SQLite database service
 

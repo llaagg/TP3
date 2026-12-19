@@ -35,23 +35,21 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 
 ## Server startup
 
-The standalone server registers `init-service` and, after initializing services
-but before starting them, runs two stages:
+The standalone server runs boot before creating and initializing its services,
+then executes the init script before starting them:
 
 1. `boot` selects an init file on the host. It defaults to `init` beside the
    executable; override it with `--init-file <path>`. If absent, boot creates a
-   script that documents the boot and init commands and binds the file at
+   script that documents init and binds the file at
    `/config/init`. Existing files are untouched.
 2. `init` reads the selected host file directly and executes its commands.
    The initial bind makes the same file accessible at `/config/init`.
 
-The commands are also available at `/services/init-service/control/boot` and
-`/services/init-service/control/init`. A boot command may receive a different
-init file path as its input; running it again selects that file for the next
-`init`. The standalone server does not register the database service.
-Use `/services/init-service/control/meta-get` with `Description control boot`
-or `Description control init` to inspect command documentation; `Arguments` and
-`SampleOutput` are also available.
+Boot is server startup code, not a TP3 command. The init command remains
+available at `/services/init-service/control/init` and reruns the selected
+script. The standalone server does not register the database service.
+Use `/services/init-service/control/meta-get` with `Description control init`
+to inspect command documentation; `Arguments` and `SampleOutput` are also available.
 
 The init file is UTF-8. Each nonempty line is a TP3 command path followed by
 optional whitespace and its text input; lines starting with `#` are comments.
@@ -63,8 +61,13 @@ bind /services/filesystem/state /fs
 
 Services remain available at `/services`; the bind gives the same node another
 path. Bindings are shared by all sessions and live only for the current agent.
-The bind command accepts absolute source and destination paths. Use JSON-quoted
+The bind command accepts absolute source and destination paths. Use double-quoted
 paths when they contain spaces, for example `bind "/source with spaces" /target`.
+Inside quotes, use `\"` and `\\` for quotes and backslashes, `\n`, `\r`, `\t`,
+`\b`, `\f`, or `\uXXXX` for control characters. The protocol's
+`TP3PathArguments.Escape` helper formats a path for use as one argument; it does
+not validate the path or restrict filesystem access. TP3 paths cannot contain
+backslashes or `.` and `..` path segments, even when escaped.
 Missing destination directories are created; an existing destination is replaced
 only by a node of the same directory/non-directory kind. File and command
 bindings preserve the source node's behavior and permissions. Directory unions
@@ -89,7 +92,7 @@ The attach command reports connection failures as `NOK` and init continues;
 there is currently no automatic retry or guaranteed connection/handshake timeout,
 so an unresponsive remote can delay startup. Replaying init attaches again.
 
-Anyone able to edit an init file or invoke boot and init can cause TP3 commands
+Anyone able to edit an init file or invoke init can cause TP3 commands
 to execute. Bindings are shared and may expose host or remote resources. Restrict
 access to the server and its init files. If the executable directory is not
 writable, provide a writable `--init-file` path.
