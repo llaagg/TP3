@@ -17,6 +17,63 @@ namespace TP3.Tests;
 public class InitServiceTests
 {
     [Fact]
+    public async Task BootServicesCreatesConfigAndCommentsDisableServices()
+    {
+        using var configuration = new TestConfiguration();
+        var path = Path.Combine(configuration.Root, "boot.tp3");
+        (string Name, bool Enabled)[] services = [("filesystem", true), ("llm", true), ("ipc", false)];
+        var boot = BootServices.Load(path, services);
+        Assert.True(boot.IsEnabled("filesystem"));
+        Assert.True(boot.IsEnabled("llm"));
+        Assert.False(boot.IsEnabled("ipc"));
+        var text = await File.ReadAllTextAsync(path);
+        Assert.Contains("service filesystem", text);
+        Assert.Contains("# service ipc", text);
+
+        await File.WriteAllTextAsync(path, text.Replace("service llm", "# service llm").Replace("# service ipc", "service ipc"));
+        boot = BootServices.Load(path, services);
+        Assert.False(boot.IsEnabled("llm"));
+        Assert.True(boot.IsEnabled("ipc"));
+        Assert.Contains("# service llm", await File.ReadAllTextAsync(path));
+        using var agent = new Tp3Agent(services: [new FileSystemService()]);
+        await agent.Init();
+        boot.Bind(agent);
+        Assert.Contains("# service llm", await ReadFile(agent.GetTrunk(), "config", "boot"));
+    }
+
+    [Fact]
+    public async Task BootServicesReportsInvalidConfigAndSkipsBindWithoutFilesystem()
+    {
+        using var configuration = new TestConfiguration();
+        var path = Path.Combine(configuration.Root, "boot.tp3");
+        (string Name, bool Enabled)[] services = [("filesystem", true), ("llm", true)];
+        Directory.CreateDirectory(configuration.Root);
+        await File.WriteAllTextAsync(path, "service llm\n");
+        var boot = BootServices.Load(path, services);
+        using var agent = new Tp3Agent();
+        await agent.Init();
+        boot.Bind(agent);
+        Assert.DoesNotContain(agent.GetTrunk().Children!, node => node.Name == "config");
+
+        await File.WriteAllTextAsync(path, "service missing\n");
+        Assert.Throws<InvalidDataException>(() => BootServices.Load(path, services));
+        await File.WriteAllTextAsync(path, "service llm\nservice llm\n");
+        Assert.Throws<InvalidDataException>(() => BootServices.Load(path, services));
+    }
+
+    [Fact]
+    public async Task InitSkipsDefaultFileBindingWhenFilesystemDisabled()
+    {
+        using var configuration = new TestConfiguration();
+        var path = Boot.Run(configuration.BootPath);
+        var init = new InitService(path, skipFileSystemInitBind: true);
+        using var agent = new Tp3Agent(services: [init]);
+        await agent.Init();
+        await init.RunInit(TextWriter.Null);
+        Assert.DoesNotContain(agent.GetTrunk().Children!, node => node.Name == "config");
+    }
+
+    [Fact]
     public async Task StartupCommandDocumentationIsAvailableThroughMetaGet()
     {
         using var configuration = new TestConfiguration();

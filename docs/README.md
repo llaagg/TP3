@@ -180,12 +180,14 @@ due to a Windows dependency compilation failure.
 
 ## Tailscale transport
 
-The server's `run --tailscale-port <port>` option listens for TP3 connections on an embedded
+The standalone server enables Tailscale by default on port 5000. Comment out
+`service tailscale` in its generated `boot.tp3` to disable it, or use
+`run --tailscale-port <port>` to change the port. It listens for TP3 connections on an embedded
 Tailscale node named `tp3-<machine-name>` (lowercase). Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
 the current user's local application data directory in `lyrascale/<node-name>`; protect this directory.
 On a machine connected to the same tailnet, use the CLI with the server's tailnet address or
-MagicDNS name and the port supplied to `--tailscale-port`:
+MagicDNS name and the selected port:
 
 ```sh
 dotnet run --project src/TP3.Server -- run --tailscale-port 5000

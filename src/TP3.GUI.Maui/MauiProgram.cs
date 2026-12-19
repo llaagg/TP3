@@ -7,8 +7,17 @@ public static class MauiProgram
 	public static MauiApp CreateMauiApp()
 	{
 
-		var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-		var bootFilePath = Path.Combine(localAppData, "TP3", "etc", "boot.tp3");
+		var bootFilePath = Path.Combine(FileSystem.AppDataDirectory, "boot.tp3");
+		var available = new List<(string Name, bool Enabled)>
+		{
+			("filesystem", true), ("database", true), ("llm", true), ("remotes", true),
+			("attached", true), ("webdav", true), ("ipc", false), ("personal-system", true),
+			("init-service", true)
+		};
+#if ANDROID
+		available.Add(("mobile", true));
+#endif
+		var boot = BootServices.Load(bootFilePath, available);
 
 		var builder = MauiApp.CreateBuilder();
 		builder
@@ -24,32 +33,33 @@ public static class MauiProgram
 		builder.Services.AddMauiBlazorWebView();
 
 		builder.Services.RegisterTP3();
+		builder.Services.AddSingleton(boot);
         builder.Services.AddSingleton<IServerManager, ServerManager>();
-		builder.Services.AddSingleton<IService, TP3.Service.FileSystem.FileSystemService>();
-		builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
+		if (boot.IsEnabled("filesystem")) builder.Services.AddSingleton<IService, TP3.Service.FileSystem.FileSystemService>();
+		if (boot.IsEnabled("database")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
 			Path.Combine(FileSystem.AppDataDirectory, "databases")));
-		builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
-		builder.Services.AddSingleton<IService, TP3.Service.Remote.RemotesService>();
-		builder.Services.AddSingleton<IService>(_ => new TP3.Service.Attached.AttachedService(
+		if (boot.IsEnabled("llm")) builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
+		if (boot.IsEnabled("remotes")) builder.Services.AddSingleton<IService, TP3.Service.Remote.RemotesService>();
+		if (boot.IsEnabled("attached")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Attached.AttachedService(
 			port: TP3Consts.DefaultServerPort,
 			logger: _.GetRequiredService<ITP3Logger>()
 		));
-		builder.Services.AddSingleton<IService>(_ => new TP3.Service.WebDav.WebDavService(
+		if (boot.IsEnabled("webdav")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.WebDav.WebDavService(
 			prefix: "http://localhost:19080/",
 			autoMountWindows: true,
 			driveLetter: "T:"));
-		builder.Services.AddSingleton<IService>(serviceProvider =>
+		if (boot.IsEnabled("ipc")) builder.Services.AddSingleton<IService>(serviceProvider =>
 			{
 				return new TP3.Service.IPC.IpcService(
 					port: TP3Consts.DefaultIPCPort,
 					serviceProvider.GetRequiredService<ITP3Logger>());
 			});
-		builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
+		if (boot.IsEnabled("personal-system")) builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
 #if ANDROID
-		builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(
+		if (boot.IsEnabled("mobile")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(
 			AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, AndroidSmsSender.GetSimCards, AndroidSmsSender.AuthorizeSimCards));
 #endif
-		builder.Services.AddSingleton<IService, InitService>();
+		if (boot.IsEnabled("init-service")) builder.Services.AddSingleton<IService, InitService>();
 
 #if DEBUG
 		builder.Services.AddBlazorWebViewDeveloperTools();

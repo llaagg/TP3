@@ -22,6 +22,9 @@ public static class ServerCommandLine
         var initFileOption = new Option<string>("--init-file",
             () => Path.Combine(AppContext.BaseDirectory, "init"),
             "Host init script path");
+        var bootFileOption = new Option<string>("--boot-file",
+            () => Path.Combine(AppContext.BaseDirectory, "boot.tp3"),
+            "Host service configuration path");
         var messageArgument = new Argument<string>("message", "Message to send to IPC server");
 
         var runCommand = new Command("run", "Start the agent host")
@@ -29,11 +32,12 @@ public static class ServerCommandLine
             portOption,
             ipcPortOption,
             tailscalePortOption,
-            initFileOption
+            initFileOption,
+            bootFileOption
         };
-        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort, string initFile) =>
-            await ExecuteStart(port, ipcPort, tailscalePort, initFile, logger),
-            portOption, ipcPortOption, tailscalePortOption, initFileOption);
+        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort, string initFile, string bootFile) =>
+            await ExecuteStart(port, ipcPort, tailscalePort, initFile, bootFile, logger),
+            portOption, ipcPortOption, tailscalePortOption, initFileOption, bootFileOption);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -48,33 +52,41 @@ public static class ServerCommandLine
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, string initFile, ITP3Logger logger)
+    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, string initFile, string bootFile, ITP3Logger logger)
     {
         logger.LogInformation("Starting server.");
 
 
         logger.LogInformation("Running boot...");
-        var selectedInitFile = Boot.Run(initFile, logger);
-        var initService = new InitService(selectedInitFile);
-        var listOfServices = new List<IService>()
+        var boot = BootServices.Load(bootFile,
+        [
+            ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
+            ("attached", true), ("ipc", false), ("tailscale", true)
+        ]);
+        var listOfServices = new List<IService>();
+        InitService? initService = null;
+        if (boot.IsEnabled("init-service"))
         {
-            initService,
-            new FileSystemService(),
-            new RemotesService(logger),
-            new LLMService(),
-            new AttachedService(port, logger),
-        };
+            initService = new InitService(Boot.Run(initFile, logger), !boot.IsEnabled("filesystem"));
+            listOfServices.Add(initService);
+        }
+        if (boot.IsEnabled("filesystem")) listOfServices.Add(new FileSystemService());
+        if (boot.IsEnabled("remotes")) listOfServices.Add(new RemotesService(logger));
+        if (boot.IsEnabled("llm")) listOfServices.Add(new LLMService());
+        if (boot.IsEnabled("attached")) listOfServices.Add(new AttachedService(port, logger));
 
-        if(ipcPort.HasValue)
+        if (boot.IsEnabled("ipc"))
         {
-            listOfServices.Add(new IpcService(ipcPort.Value, logger));
-            logger.LogInformation("IPC service added on port {IpcPort}.", ipcPort.Value);
+            var selectedPort = ipcPort ?? TP3Consts.DefaultIPCPort;
+            listOfServices.Add(new IpcService(selectedPort, logger));
+            logger.LogInformation("IPC service added on port {IpcPort}.", selectedPort);
         }
 
-        if(tailscalePort.HasValue)
+        if (boot.IsEnabled("tailscale"))
         {
-            listOfServices.Add(new TailScaleService(logger, tailscalePort.Value));
-            logger.LogInformation("Tailscale service added on port {TailscalePort}.", tailscalePort.Value);
+            var selectedPort = tailscalePort ?? TP3Consts.DefaultServerPort;
+            listOfServices.Add(new TailScaleService(logger, selectedPort));
+            logger.LogInformation("Tailscale service added on port {TailscalePort}.", selectedPort);
         }
 
         var ah = new TP3.Agent.Logic.Agent.Agent(logger,
@@ -83,9 +95,13 @@ public static class ServerCommandLine
 
         logger.LogInformation("Initializing agent host...");
         await ah.Init();
+        boot.Bind(ah);
 
-        logger.LogInformation("Running init...");
-        await initService.RunInit(Console.Out);
+        if (initService is not null)
+        {
+            logger.LogInformation("Running init...");
+            await initService.RunInit(Console.Out);
+        }
 
         logger.LogInformation("Starting agent host...");
         await ah.Start();

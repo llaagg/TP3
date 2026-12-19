@@ -35,12 +35,28 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 
 ## Server startup
 
-The standalone server runs boot before creating and initializing its services,
-then executes the init script before starting them:
+Both the MAUI host and standalone server generate a `boot.tp3` service
+configuration if it does not exist. Each uncommented `service <name>` line
+enables that service; comment out a line with `#` to disable it, then restart.
+Existing files are never overwritten. IPC is commented out by default.
+MAUI stores the file in its app data directory. The standalone server uses the
+executable directory, or `--boot-file <path>` to choose another location.
+When filesystem is enabled, the config is also bound at `/config/boot` after
+service initialization. That filesystem view is read-only: edit the host file
+to change it. With filesystem disabled, the binding is skipped.
+
+The standalone server enables Tailscale by default on port 5000; use
+`--tailscale-port` to change it or comment out `service tailscale` to disable it.
+To enable IPC, uncomment `service ipc`; its default port is 5001 and
+`--ipc-port` overrides it. Port flags do not enable a commented-out service.
+Tailscale may require authentication and exposes a listener to the tailnet.
+
+The standalone server then initializes enabled services and executes init
+before starting them:
 
 1. `boot` selects an init file on the host. It defaults to `init` beside the
    executable; override it with `--init-file <path>`. If absent, boot creates a
-   script that documents init and binds the file at
+   script that binds the file at
    `/config/init`. Existing files are untouched.
 2. `init` reads the selected host file directly and executes its commands.
    The initial bind makes the same file accessible at `/config/init`.
@@ -59,7 +75,7 @@ optional whitespace and its text input; lines starting with `#` are comments.
 bind /services/filesystem/state /fs
 ```
 
-Services remain available at `/services`; the bind gives the same node another
+Enabled services remain available at `/services`; the bind gives the same node another
 path. Bindings are shared by all sessions and live only for the current agent.
 The bind command accepts absolute source and destination paths. Use double-quoted
 paths when they contain spaces, for example `bind "/source with spaces" /target`.
@@ -78,8 +94,9 @@ Windows, drive roots use names such as `/services/filesystem/state/C:`.
 Commands run sequentially, and an error stops init. Only commands available
 after `Init` can be used: commands created during a service's `Start` are not
 yet available. Running the `init` command repeats the script, so its actions
-should be safe to repeat. Server settings and service selection are not read from
-this script.
+should be safe to repeat. Service selection is controlled by `boot.tp3`, not
+this script. If filesystem is disabled, the generated `/config/init` bind is
+skipped; other init commands still run and must not depend on disabled services.
 
 To attach a remote server at startup, add for example:
 

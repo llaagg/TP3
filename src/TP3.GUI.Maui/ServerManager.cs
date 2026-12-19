@@ -8,11 +8,13 @@ public class ServerManager : IServerManager
 {
     private readonly ITP3Logger logger;
     private readonly IService[] services;
+    private readonly BootServices boot;
 
-    public ServerManager(ITP3Logger logger, IEnumerable<IService> services)
+    public ServerManager(ITP3Logger logger, IEnumerable<IService> services, BootServices boot)
     {
         this.logger = logger;
         this.services = services.ToArray();
+        this.boot = boot;
     }
 
     public async Task StartServer()
@@ -49,12 +51,12 @@ public class ServerManager : IServerManager
 	{
         Thread thread = new Thread(async () =>
         {
-            await StartServerThread(logger, services);
+            await StartServerThread(logger, services, boot);
         });
         thread.Start();
 	}
 
-    public static async Task StartServerThread(ITP3Logger? logger = null, IService[]? services = null)
+    public static async Task StartServerThread(ITP3Logger? logger = null, IService[]? services = null, BootServices? boot = null)
     {
         try
         {
@@ -62,6 +64,7 @@ public class ServerManager : IServerManager
 
             logger?.LogInformation("Initializing agent host...");
             await ah.Init();
+            boot?.Bind(ah);
 
             logger?.LogInformation("Starting agent host...");
             await ah.Start();

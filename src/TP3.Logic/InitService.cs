@@ -8,11 +8,13 @@ using TP3.Protocol.Crud;
 public class InitService : BaseDirectoryNode, IService
 {
     private readonly string initFile;
+    private readonly bool skipFileSystemInitBind;
     private IAgent? agent;
 
-    public InitService(string? initFile = null) : base("init-service")
+    public InitService(string? initFile = null, bool skipFileSystemInitBind = false) : base("init-service")
     {
         this.initFile = Path.GetFullPath(initFile ?? Path.Combine(AppContext.BaseDirectory, "init"));
+        this.skipFileSystemInitBind = skipFileSystemInitBind;
         this.Meta(MetaField.Description, "Load and run the initialization script. Use control/meta-get to inspect command documentation.");
         var control = new BaseDirectoryNode("control");
         control.Meta(MetaField.Description, "Startup commands. Write input, then read the response to execute.");
@@ -49,6 +51,8 @@ public class InitService : BaseDirectoryNode, IService
             lineNumber++;
             var text = line.Trim();
             if (text.Length == 0 || text.StartsWith('#')) continue;
+            if (skipFileSystemInitBind && text == $"bind {TP3PathArguments.Escape(TP3.Service.FileSystem.FileSystemService.ToServicePath(initFile))} /config/init")
+                continue;
             var separator = text.IndexOfAny([' ', '\t']);
             var commandPath = separator < 0 ? text : text[..separator];
             var arguments = separator < 0 ? "" : text[(separator + 1)..].TrimStart();
