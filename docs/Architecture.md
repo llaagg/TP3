@@ -107,10 +107,30 @@ recipient and message is ignored, while message content thereafter is preserved,
 including newlines. Use `/services/mobile/control/meta-get` with
 `Description control send-sms` to inspect command metadata. Android may request SMS
 permission on the first attempt; open the app to grant it. Submission does not
-confirm sending or delivery, and carrier charges may apply. The TCP server
+confirm sending or delivery, and carrier charges may apply.
+
+To select an active SIM, write for example `2 +1234567890 Hello world` to
+`/services/mobile/control/send-sms-on-sim` and read the response. SIM slots are
+1-based and correspond to Android's logical slot indexes; an empty or inactive
+slot returns an error. This command additionally requires phone-state permission,
+which Android may prompt for in the app. The original `send-sms` command continues
+to use Android's default SMS subscription without requesting that permission.
+
+`/services/mobile/state/sim-cards` lists active SIMs by the same 1-based logical
+slot numbers. Each slot contains read-only `number`, `network` (currently
+registered operator), and `alias` (Android's subscription display name) files.
+Values can be empty when Android or the carrier does not provide them; the
+display name may be automatically generated. The `status` file reports whether
+phone-state permission is available. To request phone-state and phone-number
+permissions, read `/services/mobile/control/authorize-sim-cards` while the app
+is open. Without phone-number permission, reading `number` fails. SIMs without
+an assigned logical slot cannot be listed or selected.
+
+The TCP server
 listens on all interfaces without authentication: after permission is granted,
 network clients can send SMS without further approval. Only run it on a
-trusted, protected network.
+trusted, protected network. Once SIM permissions are granted, those clients can
+also read the exposed SIM information, including phone numbers.
 
 ## Protocol Concepts
 
