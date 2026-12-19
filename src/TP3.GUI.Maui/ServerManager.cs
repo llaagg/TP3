@@ -7,19 +7,19 @@ using TP3.Agent.Logic.Agent;
 public class ServerManager : IServerManager
 {
     private readonly ITP3Logger logger;
-    private readonly IService[] services;
+    private readonly Tp3ServiceProvider services;
     private readonly BootServices boot;
 
-    public ServerManager(ITP3Logger logger, IEnumerable<IService> services, BootServices boot)
+    public ServerManager(ITP3Logger logger, Tp3ServiceProvider services, BootServices boot)
     {
         this.logger = logger;
-        this.services = services.ToArray();
+        this.services = services;
         this.boot = boot;
     }
 
     public async Task StartServer()
     {
-        await StartServerTask(this.services);
+        await StartServerTask(this.services.Services.ToArray());
     }
 
     public async Task StartServerCmd()
@@ -60,11 +60,21 @@ public class ServerManager : IServerManager
     {
         try
         {
-            var ah = new Agent(logger, services);
+            var config = boot is null ? null : new TP3.Service.FileSystem.FileSystemServiceConfiguration(boot.ConfigDirectory);
+            var ah = new Agent(logger, services, config);
 
             logger?.LogInformation("Initializing agent host...");
-            await ah.Init();
             boot?.Bind(ah);
+            await ah.Init();
+
+            var init = services?.OfType<InitService>().SingleOrDefault();
+            if (init is not null)
+            {
+                using var output = new StringWriter();
+                await init.RunInit(output);
+                if (output.GetStringBuilder().Length > 0)
+                    logger?.LogInformation("Init output: {Output}", output.ToString());
+            }
 
             logger?.LogInformation("Starting agent host...");
             await ah.Start();

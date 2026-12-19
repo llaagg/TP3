@@ -20,7 +20,7 @@ public class InitService : BaseDirectoryNode, IService
         control.Meta(MetaField.Description, "Startup commands. Write input, then read the response to execute.");
         control.AddChild(new InitCommand(this)
             .Meta(MetaField.Description,
-                "Execute the host init script selected by boot. The default script binds itself at /config/init. " +
+                "Execute the host init script selected by boot, available at /config/init when config is bound. " +
                 "Each nonempty, non-comment line contains a TP3 command path or bind " +
                 "followed by optional text input. Commands run in order; an error stops execution. " +
                 "Input: empty text. Running again repeats the script. " +

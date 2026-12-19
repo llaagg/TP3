@@ -7,7 +7,7 @@ public static class MauiProgram
 	public static MauiApp CreateMauiApp()
 	{
 
-		var bootFilePath = Path.Combine(FileSystem.AppDataDirectory, "boot.tp3");
+		var bootFilePath = Path.Combine(FileSystem.AppDataDirectory, "config", "boot.tp3");
 		var available = new List<(string Name, bool Enabled)>
 		{
 			("filesystem", true), ("database", true), ("llm", true), ("remotes", true),
@@ -18,6 +18,7 @@ public static class MauiProgram
 		available.Add(("mobile", true));
 #endif
 		var boot = BootServices.Load(bootFilePath, available);
+		Boot.Run(boot.InitFile, bindSelf: false);
 
 		var builder = MauiApp.CreateBuilder();
 		builder
@@ -34,8 +35,9 @@ public static class MauiProgram
 
 		builder.Services.RegisterTP3();
 		builder.Services.AddSingleton(boot);
+		builder.Services.AddSingleton<Tp3ServiceProvider>();
         builder.Services.AddSingleton<IServerManager, ServerManager>();
-		if (boot.IsEnabled("filesystem")) builder.Services.AddSingleton<IService, TP3.Service.FileSystem.FileSystemService>();
+		if (boot.IsEnabled("filesystem")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.FileSystem.FileSystemService(boot.ConfigDirectory));
 		if (boot.IsEnabled("database")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
 			Path.Combine(FileSystem.AppDataDirectory, "databases")));
 		if (boot.IsEnabled("llm")) builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
@@ -59,7 +61,7 @@ public static class MauiProgram
 		if (boot.IsEnabled("mobile")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(
 			AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, AndroidSmsSender.GetSimCards, AndroidSmsSender.AuthorizeSimCards));
 #endif
-		if (boot.IsEnabled("init-service")) builder.Services.AddSingleton<IService, InitService>();
+		if (boot.IsEnabled("init-service")) builder.Services.AddSingleton<IService>(_ => new InitService(boot.InitFile, !boot.IsEnabled("filesystem")));
 
 #if DEBUG
 		builder.Services.AddBlazorWebViewDeveloperTools();

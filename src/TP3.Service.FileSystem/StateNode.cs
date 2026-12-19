@@ -6,10 +6,13 @@ namespace TP3.Service.FileSystem;
 
 public class StateNode : BaseNodeWithMeta
 {
-    public StateNode(string qid)
+    private readonly string? configDirectory;
+
+    public StateNode(string qid, string? configDirectory = null)
     {
         this.Id = qid;
         this.Name = "state";
+        this.configDirectory = configDirectory;
     }
 
     public override string Id { get; }
@@ -22,6 +25,8 @@ public class StateNode : BaseNodeWithMeta
     {
         get
         {
+            if (configDirectory is not null)
+                yield return new FileSystemNode(configDirectory, $"fs:{Guid.NewGuid():N}") { Name = "config" };
             var drives = DriveInfo.GetDrives();
             foreach (var drive in drives)
             {

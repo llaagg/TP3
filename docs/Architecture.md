@@ -38,12 +38,40 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 Both the MAUI host and standalone server generate a `boot.tp3` service
 configuration if it does not exist. Each uncommented `service <name>` line
 enables that service; comment out a line with `#` to disable it, then restart.
+Each host supplies its enabled service instances through the shared
+`Tp3ServiceProvider`, so hosts can provide different services.
 Existing files are never overwritten. IPC is commented out by default.
-MAUI stores the file in its app data directory. The standalone server uses the
-executable directory, or `--boot-file <path>` to choose another location.
-When filesystem is enabled, the config is also bound at `/config/boot` after
-service initialization. That filesystem view is read-only: edit the host file
-to change it. With filesystem disabled, the binding is skipped.
+MAUI uses `config` in its app data directory. The standalone server uses
+`config` beside the executable, or the parent of `--boot-file <path>`.
+The init script is always named `init` in that directory; `--init-file` is no
+longer supported. Files from the previous locations are not moved automatically.
+
+When filesystem is enabled, the host binds its config directory at `/config`
+before initializing services. `/config/boot.tp3` and `/config/init` are writable
+through TP3 (a custom boot filename is preserved), as are other files exposed by
+the filesystem service, subject to host permissions. Writing at offset zero
+replaces the contents, and subsequent writes can append at their offsets.
+Filesystem links can be followed, including under config.
+With filesystem disabled, the binding is skipped.
+
+Services can use `me.Files` during initialization or later to read, write, list
+and execute existing TP3 nodes. This client uses an in-process session with the
+same attach, walk, open, read/write and clunk handling as network clients; it
+does not require a TCP listener. Paths are absolute namespace paths. Create and
+remove operations are not yet supported by TP3. Writes start at offset zero;
+whether an existing tail is truncated depends on the target node.
+
+Services can optionally implement `IServiceConfigDefaults` to declare UTF-8
+default files and call `await this.EnsureDefaultsAsync(me)` from their `Init`
+before reading configuration. The agent provides an `IServiceConfiguration`
+abstraction; its filesystem implementation creates missing files under
+`/config/<service-name>/` without overwriting existing files. Names must be simple
+file names, not paths. As with other service initialization failures, default
+creation failures are logged when a logger is available and initialization continues.
+Creation currently uses the host filesystem because TP3 has no create operation;
+services can read and write existing files through TP3 when filesystem is enabled.
+When filesystem is disabled, defaults can still be created on disk, but `/config`
+is not available through TP3.
 
 The standalone server enables Tailscale by default on port 5000; use
 `--tailscale-port` to change it or comment out `service tailscale` to disable it.
@@ -51,15 +79,9 @@ To enable IPC, uncomment `service ipc`; its default port is 5001 and
 `--ipc-port` overrides it. Port flags do not enable a commented-out service.
 Tailscale may require authentication and exposes a listener to the tailnet.
 
-The standalone server then initializes enabled services and executes init
-before starting them:
-
-1. `boot` selects an init file on the host. It defaults to `init` beside the
-   executable; override it with `--init-file <path>`. If absent, boot creates a
-   script that binds the file at
-   `/config/init`. Existing files are untouched.
-2. `init` reads the selected host file directly and executes its commands.
-   The initial bind makes the same file accessible at `/config/init`.
+Both hosts initialize enabled services and then execute the config directory's
+`init` script before starting them. If missing, an empty example script is created.
+The init service currently reads the host file directly.
 
 Boot is server startup code, not a TP3 command. The init command remains
 available at `/services/init-service/control/init` and reruns the selected
@@ -95,8 +117,8 @@ Commands run sequentially, and an error stops init. Only commands available
 after `Init` can be used: commands created during a service's `Start` are not
 yet available. Running the `init` command repeats the script, so its actions
 should be safe to repeat. Service selection is controlled by `boot.tp3`, not
-this script. If filesystem is disabled, the generated `/config/init` bind is
-skipped; other init commands still run and must not depend on disabled services.
+this script. If filesystem is disabled, `/config` is not bound; init still runs,
+and its commands must not depend on disabled services.
 
 To attach a remote server at startup, add for example:
 
@@ -109,10 +131,12 @@ The attach command reports connection failures as `NOK` and init continues;
 there is currently no automatic retry or guaranteed connection/handshake timeout,
 so an unresponsive remote can delay startup. Replaying init attaches again.
 
-Anyone able to edit an init file or invoke init can cause TP3 commands
-to execute. Bindings are shared and may expose host or remote resources. Restrict
-access to the server and its init files. If the executable directory is not
-writable, provide a writable `--init-file` path.
+Anyone able to access the filesystem service can modify host files writable by the
+server process, and anyone able to write config or invoke init can cause TP3
+commands to execute, including on restart. The TCP server has no authentication;
+restrict access to a trusted, protected network and protect host files. Bindings are
+shared and may expose host or remote resources. If the executable directory is
+not writable, provide a writable `--boot-file` path.
 
 ## Mobile SMS
 

@@ -1,5 +1,6 @@
 using TP3.Interfaces;
 using TP3.Messages;
+using TP3.Protocol;
 
 namespace TP3.Service.FileSystem;
 
@@ -76,14 +77,49 @@ public class FileSystemNode : INode
 
     public Task<ITP3DataStream?> Get()
     {
-        if(this.NodeType == NodeType.Directory)
+        if (this.NodeType == NodeType.Directory)
         {
             return Task.FromResult<ITP3DataStream?>(null);
-        }else
-        {
-            var stream = new FileStream(this.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-           return Task.FromResult<ITP3DataStream?>(new TP3.Protocol.TP3Stream(stream));
         }
 
+        return Task.FromResult<ITP3DataStream?>(new FileSystemStream(this.AbsolutePath));
+    }
+
+    private sealed class FileSystemStream : ITP3DataStream
+    {
+        private readonly string path;
+        private FileStream file;
+        private TP3Stream stream;
+
+        public FileSystemStream(string path)
+        {
+            this.path = path;
+            file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            stream = new TP3Stream(file);
+        }
+
+        public uint Iounit => stream.Iounit;
+        public ulong Position => stream.Position;
+        public Task Open() => stream.Open();
+        public Task<byte[]> Read(ulong offset, ulong maxCount) => stream.Read(offset, maxCount);
+
+        public async Task<ulong> Write(ulong offset, byte[] data)
+        {
+            if (!file.CanWrite)
+            {
+                var writable = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                file.Dispose();
+                file = writable;
+                stream = new TP3Stream(file);
+            }
+
+            var count = await stream.Write(offset, data);
+            if (offset == 0)
+                file.SetLength((long)count);
+            await file.FlushAsync();
+            return count;
+        }
+
+        public void Close() => stream.Close();
     }
 }

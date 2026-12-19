@@ -11,11 +11,11 @@ namespace TP3.Service.FileSystem;
 /// </summary>
 public class FileSystemService : BaseDirectoryNode, IService
 {
-    public FileSystemService()
+    public FileSystemService(string? configDirectory = null)
         : base("filesystem")
     {
         this.State = 
-            new StateNode("state")
+            new StateNode("state", configDirectory)
                 .Meta(MetaField.Description, 
 @"This node provides access to the filesystem of the host machine. 
 

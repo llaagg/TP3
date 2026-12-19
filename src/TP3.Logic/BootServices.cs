@@ -1,6 +1,5 @@
 using System.Text;
 using TP3.Agent.Logic.Agent;
-using TP3.Service.FileSystem;
 
 public sealed class BootServices
 {
@@ -13,11 +12,16 @@ public sealed class BootServices
     }
 
     public string Path { get; }
+    public string ConfigDirectory => System.IO.Path.GetDirectoryName(Path)!;
+    public string InitFile => System.IO.Path.Combine(ConfigDirectory, "init");
     public bool IsEnabled(string name) => enabled.Contains(name);
 
     public static BootServices Load(string path, IReadOnlyList<(string Name, bool Enabled)> available)
     {
         path = System.IO.Path.GetFullPath(path);
+        if (string.Equals(System.IO.Path.GetFileName(path), "init",
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new ArgumentException("The boot file cannot be named init.", nameof(path));
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
         var known = new HashSet<string>(available.Select(service => service.Name), StringComparer.OrdinalIgnoreCase);
         if (known.Count != available.Count)
@@ -64,6 +68,6 @@ public sealed class BootServices
             return;
         if (agent.GetTrunk() is not Trunk trunk)
             throw new InvalidOperationException("The agent does not support shared namespace bindings.");
-        trunk.Bind(FileSystemService.ToServicePath(Path), "/config/boot");
+        trunk.Bind("/services/filesystem/state/config", "/config");
     }
 }

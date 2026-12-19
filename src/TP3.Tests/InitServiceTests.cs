@@ -10,12 +10,29 @@ using TP3.Protocol.Base;
 using TP3.Protocol.Crud;
 using TP3.Service.FileSystem;
 using TP3.Service.Remote;
+using TP3.Tests.Integration;
 using Tp3Agent = TP3.Agent.Logic.Agent.Agent;
 
 namespace TP3.Tests;
 
 public class InitServiceTests
 {
+    [Fact]
+    public async Task ServiceProviderIncludesHostAddedServicesInAgent()
+    {
+        var filesystem = new FileSystemService();
+        var provider = new Tp3ServiceProvider([filesystem]);
+        var example = new ExampleService();
+        provider.Add(example);
+
+        using var agent = new Tp3Agent(services: provider.Services.ToArray());
+        await agent.Init();
+        Assert.Same(filesystem, agent.Services[0]);
+        Assert.Same(example, agent.Services[1]);
+        await RunCommand(example, "record", "hello");
+        Assert.Equal(new[] { "hello" }, example.Inputs);
+    }
+
     [Fact]
     public async Task BootServicesCreatesConfigAndCommentsDisableServices()
     {
@@ -35,10 +52,114 @@ public class InitServiceTests
         Assert.False(boot.IsEnabled("llm"));
         Assert.True(boot.IsEnabled("ipc"));
         Assert.Contains("# service llm", await File.ReadAllTextAsync(path));
-        using var agent = new Tp3Agent(services: [new FileSystemService()]);
+        using var agent = new Tp3Agent(services: [new FileSystemService(configuration.Root)]);
         await agent.Init();
         boot.Bind(agent);
-        Assert.Contains("# service llm", await ReadFile(agent.GetTrunk(), "config", "boot"));
+        Assert.Contains("# service llm", await ReadFile(agent.GetTrunk(), "config", "boot.tp3"));
+    }
+
+    [Fact]
+    public async Task ConfigDefaultsAreAvailableDuringInitAndNeverOverwriteChanges()
+    {
+        using var configuration = new TestConfiguration();
+        var boot = BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"),
+            [("filesystem", true), ("configurable", true)]);
+        var service = new ConfigurableService(new Dictionary<string, string> { ["settings.txt"] = "default value" });
+        var services = new IService[] { new FileSystemService(configuration.Root), service };
+        using var agent = new Tp3Agent(services: services, configuration: new FileSystemServiceConfiguration(configuration.Root));
+        boot.Bind(agent);
+        Assert.False(Directory.Exists(Path.Combine(configuration.Root, "configurable")));
+        await agent.Init();
+        Assert.Equal("default value", service.LoadedValue);
+
+        var config = agent.GetTrunk().Children!.Single(node => node.Name == "config");
+        var file = config.Children!.Single(node => node.Name == "configurable").Children!.Single(node => node.Name == "settings.txt");
+        var stream = (await file.Get())!;
+        await stream.Open();
+        await stream.Write(0, Encoding.UTF8.GetBytes("new"));
+        await stream.Write(3, Encoding.UTF8.GetBytes(" value"));
+        stream.Close();
+        await service.Init(agent);
+        Assert.Equal("new value", await ReadFile(agent.GetTrunk(), "config", "configurable", "settings.txt"));
+
+        stream = (await file.Get())!;
+        await stream.Open();
+        await stream.Write(0, []);
+        stream.Close();
+        Assert.Equal("", await ReadFile(agent.GetTrunk(), "config", "configurable", "settings.txt"));
+    }
+
+    [Fact]
+    public async Task ConfigDefaultsRejectPathsOutsideServiceDirectory()
+    {
+        using var configuration = new TestConfiguration();
+        BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"), [("configurable", true)]);
+        var service = new ConfigurableService(new Dictionary<string, string> { ["../outside"] = "value" });
+        using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(configuration.Root));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(agent));
+        Assert.False(File.Exists(Path.Combine(configuration.Root, "outside")));
+    }
+
+    [Fact]
+    public async Task ConfigDefaultsCanBeCreatedWithoutFilesystemBinding()
+    {
+        using var configuration = new TestConfiguration();
+        var boot = BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"), [("configurable", true)]);
+        var service = new ConfigurableService(new Dictionary<string, string> { ["settings.txt"] = "default" }, readConfiguration: false);
+        using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(configuration.Root));
+        boot.Bind(agent);
+        await agent.Init();
+        Assert.Equal("default", await File.ReadAllTextAsync(Path.Combine(configuration.Root, "configurable", "settings.txt")));
+        Assert.DoesNotContain(agent.GetTrunk().Children!, node => node.Name == "config");
+    }
+
+    [Fact]
+    public async Task ConfigDefaultsInitializationErrorsAreLoggedLikeOtherServiceErrors()
+    {
+        var service = new ConfigurableService(new Dictionary<string, string> { ["settings.txt"] = "default" });
+        var logger = A.Fake<ITP3Logger>();
+        var next = A.Fake<IService>();
+        A.CallTo(() => next.Init(A<IAgent>._)).Returns(Task.CompletedTask);
+        using var agent = new Tp3Agent(logger, [service, next]);
+        await agent.Init();
+        A.CallTo(() => logger.LogError(A<Exception>.That.Matches(ex => ex is InvalidOperationException),
+            "Failed to initialize service: {ServiceName}", A<object[]>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => next.Init(A<IAgent>._)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task ConfigAndRegularFilesCanBeWrittenThroughTp3()
+    {
+        using var configuration = new TestConfiguration();
+        Directory.CreateDirectory(configuration.Root);
+        var path = Path.Combine(configuration.Root, "boot.tp3");
+        await File.WriteAllTextAsync(path, "longer content");
+        TP3Message response = null!;
+        var (pipe, agent) = await FlowTest.InitilizeTP3([new FileSystemService(configuration.Root)], message =>
+        {
+            response = message;
+            return Task.CompletedTask;
+        });
+        ((TP3.Agent.Logic.Agent.Trunk)agent.GetTrunk()).Bind("/services/service1/filesystem/state/config", "/config");
+        await agent.Handle(pipe, FlowTest.AttachMessage("root"));
+        await agent.Handle(pipe, FlowTest.WalkMessage("root", "file", "config", "boot.tp3"));
+        Assert.Equal(2, response.WalkResponse.Infos.Count);
+        await agent.Handle(pipe, FlowTest.OpenMessage("file"));
+        await agent.Handle(pipe, FlowTest.WriteMessage("file", "new"));
+        Assert.Equal(TP3Message.PayloadOneofCase.WriteResponse, response.PayloadCase);
+        await agent.Handle(pipe, FlowTest.ClunkMessage("file"));
+        Assert.Equal("new", await File.ReadAllTextAsync(path));
+
+        var segments = TP3Path.Split(FileSystemService.ToServicePath(path)).ToList();
+        segments.Insert(1, "service1");
+        await agent.Handle(pipe, FlowTest.WalkMessage("root", "regular", segments.ToArray()));
+        Assert.Equal(segments.Count, response.WalkResponse.Infos.Count);
+        await agent.Handle(pipe, FlowTest.OpenMessage("regular"));
+        Assert.Equal(TP3Message.PayloadOneofCase.OpenResponse, response.PayloadCase);
+        await agent.Handle(pipe, FlowTest.WriteMessage("regular", "updated"));
+        Assert.Equal(TP3Message.PayloadOneofCase.WriteResponse, response.PayloadCase);
+        await agent.Handle(pipe, FlowTest.ClunkMessage("regular"));
+        Assert.Equal("updated", await File.ReadAllTextAsync(path));
     }
 
     [Fact]
@@ -91,7 +212,7 @@ public class InitServiceTests
     }
 
     [Fact]
-    public async Task BootCreatesScriptAndInitBindsItReadOnly()
+    public async Task BootCreatesScriptAndInitBindsItWritable()
     {
         using var configuration = new TestConfiguration();
         var path = Boot.Run(configuration.BootPath);
@@ -113,7 +234,7 @@ public class InitServiceTests
         try
         {
             await file.Open();
-            await Assert.ThrowsAsync<NotSupportedException>(() => file.Write(0, [1]));
+            await file.Write(0, Encoding.UTF8.GetBytes(script));
         }
         finally
         {
@@ -362,6 +483,22 @@ public class InitServiceTests
         public ExampleService() : base("example") =>
             AddChild(new BaseDirectoryNode("control", children: [new RecordCommand(Inputs)]));
         public Task Init(IAgent me) => Task.CompletedTask;
+        public Task Start() => Task.CompletedTask;
+        public Task Stop() => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    private sealed class ConfigurableService(IReadOnlyDictionary<string, string> defaults, bool readConfiguration = true) :
+        BaseDirectoryNode("configurable"), IService, IServiceConfigDefaults
+    {
+        public IReadOnlyDictionary<string, string> DefaultConfigFiles => defaults;
+        public string? LoadedValue { get; private set; }
+        public async Task Init(IAgent me)
+        {
+            await this.EnsureDefaultsAsync(me);
+            if (readConfiguration)
+                LoadedValue = await me.Files.ReadAllTextAsync("/config/configurable/settings.txt");
+        }
         public Task Start() => Task.CompletedTask;
         public Task Stop() => Task.CompletedTask;
         public void Dispose() { }

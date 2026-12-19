@@ -20,9 +20,11 @@ public class Agent : IAgent
     private MessageHandler MessageHandler;
     private readonly Trunk trunk;
 
-    public Agent(ITP3Logger? logger = null, IService[]? services = null)
+    public Agent(ITP3Logger? logger = null, IService[]? services = null, IServiceConfiguration? configuration = null)
     {
         this.logger = logger;
+        this.Configuration = configuration;
+        this.Files = new LocalTp3FileClient(this, logger);
         this.router = new Router(this, logger);
         this.NetworkManager = new NetworkManager(this.router, logger);
         this.ServiceManager = new ServiceManager(this, services ?? Array.Empty<IService>(), logger);
@@ -33,6 +35,10 @@ public class Agent : IAgent
     }
 
     public List<IService> Services { get; private set; }
+
+    public IServiceConfiguration? Configuration { get; }
+
+    public ITp3FileClient Files { get; }
 
     public INode NameSpaces { get; private set; }
 
