@@ -1,9 +1,15 @@
 @inject TP3ClientWrapper client
 
-<button @onclick="Reconnect" class="btn btn-warning">@client.Status</button>
+<button @onclick="Reconnect" class="btn btn-sm btn-outline-info">
+    <span class="fw-semibold">@client.Status</span>
+    <span class="ms-1">· @(client.Connected ? "Reconnect" : "Connect")</span>
+</button>
 
 @code
 {
+    [Parameter]
+    public EventCallback OnConnectionChanged { get; set; }
+
     override protected void OnInitialized()
     {
         // start sign in process
@@ -20,5 +26,6 @@
             await client.Disconnect();
         }
         await client.Connect();
+        await OnConnectionChanged.InvokeAsync();
     }
 }

@@ -3,46 +3,56 @@
 
 @inject TP3ClientWrapper TP3Client
 
-<div class="text-center">🌳✚3️⃣ <ConnectionStatus></ConnectionStatus></div>
+<header class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div>
+        <h1 class="h4 mb-0">TP3</h1>
+        <div class="small text-body-secondary">Browse files and run commands</div>
+    </div>
+    <ConnectionStatus OnConnectionChanged="StateHasChanged" />
+</header>
 
 <Framed>
     @if(TP3Client.Status == "Attached")
     {
-        <div class="d-flex flex-wrap gap-3 align-items-start">
-            <section class="border rounded-3 p-3 bg-body" style="flex: 1 1 24rem; min-width: 20rem;">
-                <div class="d-flex align-items-center justify-content-between mb-2">
-                    <strong>Walker</strong>
-                    <span class="badge text-bg-dark">fixed</span>
-                </div>
-                <Walker OnFileSelected="OpenFileFrame" OnCommandSelected="OpenCommandFrame"></Walker>
-            </section>
+        <div class="row g-3">
+            <div class="col-12 col-lg-6">
+                <section class="card h-100 rounded-1">
+                    <div class="card-header fw-semibold">Browse</div>
+                    <div class="card-body">
+                        <Walker OnFileSelected="OpenFileFrame" OnCommandSelected="OpenCommandFrame"></Walker>
+                    </div>
+                </section>
+            </div>
 
             @foreach (var frame in frames)
             {
                 var frameId = frame.Id;
-                <section class="border rounded-3 p-3 bg-body" style="flex: 1 1 24rem; min-width: 20rem; max-width: 34rem;">
-                    <div class="d-flex align-items-center justify-content-between mb-2">
-                        <div>
-                            <div class="small text-body-secondary">@frame.Caption</div>
+                <div class="col-12 col-lg-6 col-xxl-4">
+                    <section class="card h-100 rounded-1">
+                        <div class="card-header d-flex align-items-center justify-content-between gap-2">
+                            <strong class="text-break">@frame.Caption</strong>
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => CloseFrame(frameId)" aria-label="@($"Close {frame.Caption}")">Close</button>
                         </div>
-                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => CloseFrame(frameId)">Close</button>
-                    </div>
-
-                    @if (frame.Type == FrameType.FilePreview)
-                    {
-                        <FilePreviewControl CurrentPath="@frame.Path" ></FilePreviewControl>
-                    }
-                    else
-                    {
-                        <CommandControl Path="@frame.Path" />
-                    }
-                </section>
+                        <div class="card-body">
+                            @if (frame.Type == FrameType.FilePreview)
+                            {
+                                <FilePreviewControl CurrentPath="@frame.Path" ></FilePreviewControl>
+                            }
+                            else
+                            {
+                                <CommandControl Path="@frame.Path" />
+                            }
+                        </div>
+                    </section>
+                </div>
             }
         </div>
     }
     else
     {
-        <p>Not connected to IPC server.</p>
+        <div class="alert alert-secondary mb-0" role="status">
+            Not connected to the IPC server. Use the connection button above to retry.
+        </div>
     }
 </Framed>
 
