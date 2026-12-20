@@ -35,6 +35,18 @@ public sealed class FileSystemServiceConfiguration(string directory) : IServiceC
         }
     }
 
+    public async Task<string> ReadTextAsync(string serviceName, string fileName)
+    {
+        ValidateName(serviceName);
+        ValidateName(fileName);
+        EnsureNotLink(directory);
+        var serviceDirectory = Path.Combine(directory, serviceName);
+        EnsureNotLink(serviceDirectory);
+        var path = Path.Combine(serviceDirectory, fileName);
+        EnsureNotLink(path);
+        return await File.ReadAllTextAsync(path, new UTF8Encoding(false, true));
+    }
+
     private static void ValidateName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||

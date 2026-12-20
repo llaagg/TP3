@@ -57,7 +57,7 @@ public static class ServerCommandLine
         var boot = BootServices.Load(bootFile,
         [
             ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
-            ("attached", true), ("ipc", false), ("tailscale", true)
+            ("attached", false), ("ipc", false), ("tailscale", true)
         ]);
         Boot.Run(boot.InitFile, logger, bindSelf: false);
         var services = new Tp3ServiceProvider([]);

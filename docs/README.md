@@ -197,8 +197,13 @@ dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 run /pat
 ```
 
 The CLI uses the machine's existing Tailscale connection; it does not join the tailnet itself.
-Without `--host`, it connects to localhost on port 5000 by default. `--ipc-port` and `-i`
-remain aliases for `--port`. Access is subject to the tailnet's access policies.
+Without `--host`, it connects to localhost on port 5000 by default. Local access is
+disabled by default for new server configurations: set
+`localhost=true` in `/config/tail-scale-service/settings.conf` and restart to enable a listener on
+`127.0.0.1` at the Tailscale port. Local connections are not Tailscale-authenticated.
+New boot files disable `service attached`; existing files are not changed, so disable
+it separately if enabled to avoid a port conflict. `--ipc-port` and `-i` remain aliases
+for `--port`. Tailnet access is subject to the tailnet's access policies.
 The global `--host`, `--port` and `--wait-for-server` options can appear before
 or after the CLI command. Use `--` to pass option-like arguments to a `run` node.
 

@@ -7,6 +7,7 @@ using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol;
 using TP3.Protocol.Client;
+using TP3.Service.FileSystem;
 using TP3.Service.TailScale;
 
 namespace TP3.Tests;
@@ -207,11 +208,119 @@ public class TailscaleTransportTests
     public async Task ServiceInitPropagatesRegistrationFailure()
     {
         var agent = A.Fake<IAgent>();
+        var configuration = A.Fake<IServiceConfiguration>();
+        A.CallTo(() => agent.Configuration).Returns(configuration);
+        A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns("localhost=false");
         var error = new InvalidOperationException("registration failed");
         A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
             .Returns(Task.FromException<ITP3Transport>(error));
         using var service = new TailScaleService(A.Fake<ITP3Logger>(), 1234);
 
         Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => service.Init(agent)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServiceLoadsLocalhostSettingFromConfig(bool enabled)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-tailscale-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var configuration = new FileSystemServiceConfiguration(directory);
+            var agent = A.Fake<IAgent>();
+            A.CallTo(() => agent.Configuration).Returns(configuration);
+            TailscaleTransport? registered = null;
+            A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
+                .Invokes((INetworkTransport transport) => registered = (TailscaleTransport)transport)
+                .Returns(A.Fake<ITP3Transport>());
+            using var service = new TailScaleService(A.Fake<ITP3Logger>(), 1234);
+            if (enabled)
+            {
+                await configuration.EnsureDefaultsAsync(service.Name, service.DefaultConfigFiles);
+                await File.WriteAllTextAsync(Path.Combine(directory, service.Name, "settings.conf"),
+                    "# enable localhost traffic\nlocalhost=true\n");
+            }
+
+            await service.Init(agent);
+            Assert.NotNull(registered);
+            Assert.Equal(enabled, registered.LocalhostEnabled);
+            var settings = await configuration.ReadTextAsync(service.Name, "settings.conf");
+            Assert.Contains(enabled ? "localhost=true" : "localhost=false", settings);
+            Assert.Contains("# ", settings);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("localhost=maybe")]
+    [InlineData("localhost=true\nlocalhost=false")]
+    [InlineData("# missing setting")]
+    [InlineData("unknown=true")]
+    public async Task ServiceRejectsInvalidLocalhostSetting(string settings)
+    {
+        var configuration = A.Fake<IServiceConfiguration>();
+        var agent = A.Fake<IAgent>();
+        A.CallTo(() => agent.Configuration).Returns(configuration);
+        A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns(settings);
+        using var service = new TailScaleService(A.Fake<ITP3Logger>(), 1234);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(agent));
+        A.CallTo(() => agent.AddTransport(A<INetworkTransport>._)).MustNotHaveHappened();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.Start());
+    }
+
+    [Fact]
+    public async Task LocalListenerBindsLoopbackAndRoutesTp3Messages()
+    {
+        var protocol = A.Fake<ITP3Transport>();
+        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 0, localhost: true);
+        await transport.Init(protocol);
+        A.CallTo(() => protocol.Route(A<INetworkPipe>._, A<TP3Message>._))
+            .ReturnsLazily((INetworkPipe session, TP3Message request) =>
+                transport.Send(session, new TP3Message { Tag = request.Tag, AttachResponse = new TP3AttachResponse() }));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listenerCancellation = new CancellationTokenSource();
+        var listener = transport.RunLocalAsync(listenerCancellation.Token);
+        try
+        {
+            var endpoint = Assert.IsType<IPEndPoint>(transport.LocalEndpoint);
+            Assert.Equal(IPAddress.Loopback, endpoint.Address);
+            using var client = new TcpClient();
+            await client.ConnectAsync(endpoint.Address, endpoint.Port, timeout.Token);
+            await client.GetStream().WriteAsync(TP3Serializer.SerializeBytes(
+                new TP3Message { Tag = "local", AttachRequest = new TP3AttachRequest() }), timeout.Token);
+            var response = await TP3Serializer.ReadMessageAsync(client.GetStream(), timeout.Token);
+            Assert.Equal("local", response.Tag);
+            Assert.NotNull(response.AttachResponse);
+        }
+        finally
+        {
+            transport.Stop();
+            listenerCancellation.Cancel();
+            await listener.WaitAsync(timeout.Token);
+        }
+    }
+
+    [Fact]
+    public async Task LocalListenerReportsPortConflicts()
+    {
+        var existing = new TcpListener(IPAddress.Loopback, 0);
+        existing.Start();
+        try
+        {
+            var port = ((IPEndPoint)existing.LocalEndpoint).Port;
+            using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), port, localhost: true);
+            await Assert.ThrowsAsync<SocketException>(() => transport.RunLocalAsync(CancellationToken.None));
+        }
+        finally
+        {
+            existing.Stop();
+        }
     }
 }

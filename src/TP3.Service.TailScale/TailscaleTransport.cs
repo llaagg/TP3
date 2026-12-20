@@ -1,4 +1,6 @@
 using Lyrascale;
+using System.Net;
+using System.Net.Sockets;
 using TP3.Agent.Logic.Protocol;
 using TP3.Interfaces;
 using TP3.Messages;
@@ -9,15 +11,20 @@ internal class TailscaleTransport : INetworkTransport
 {
     private readonly ITP3Logger logger;
     private readonly int port;
+    private readonly bool localhost;
     private readonly CancellationTokenSource cancellation = new();
     private ITP3Transport? transport;
     private int started;
 
-    public TailscaleTransport(ITP3Logger logger, int port)
+    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false)
     {
         this.logger = logger;
         this.port = port;
+        this.localhost = localhost;
     }
+
+    internal IPEndPoint? LocalEndpoint { get; private set; }
+    internal bool LocalhostEnabled => localhost;
 
     public Task Init(ITP3Transport transport)
     {
@@ -37,7 +44,27 @@ internal class TailscaleTransport : INetworkTransport
             throw new InvalidOperationException("Tailscale transport has already been started.");
         }
 
-        var token = cancellation.Token;
+        var tailscaleTask = RunTailscaleAsync(cancellation.Token);
+        if (!localhost)
+        {
+            await tailscaleTask;
+            return;
+        }
+
+        var localTask = RunLocalAsync(cancellation.Token);
+        try
+        {
+            await await Task.WhenAny(tailscaleTask, localTask);
+        }
+        finally
+        {
+            cancellation.Cancel();
+            await Task.WhenAll(tailscaleTask, localTask);
+        }
+    }
+
+    private async Task RunTailscaleAsync(CancellationToken token)
+    {
         try
         {
             token.ThrowIfCancellationRequested();
@@ -69,6 +96,36 @@ internal class TailscaleTransport : INetworkTransport
             logger.LogError(ex, "Tailscale listener failed.");
             throw;
         }
+    }
+
+    internal async Task RunLocalAsync(CancellationToken token)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, port);
+        listener.Start();
+        LocalEndpoint = (IPEndPoint)listener.LocalEndpoint;
+        logger.LogInformation("Local TP3 listener started on {Endpoint}", LocalEndpoint);
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
+                _ = HandleLocalClientAsync(client);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            logger.LogInformation("Local TP3 listener stopped.");
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private async Task HandleLocalClientAsync(TcpClient client)
+    {
+        using (client)
+            await HandleClientAsync(client.GetStream()).ConfigureAwait(false);
     }
 
     internal async Task HandleClientAsync(Stream stream)

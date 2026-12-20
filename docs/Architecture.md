@@ -40,7 +40,8 @@ configuration if it does not exist. Each uncommented `service <name>` line
 enables that service; comment out a line with `#` to disable it, then restart.
 Each host supplies its enabled service instances through the shared
 `Tp3ServiceProvider`, so hosts can provide different services.
-Existing files are never overwritten. IPC is commented out by default.
+Existing files are never overwritten. The standalone server comments out IPC and
+the attached TCP service by default in newly generated boot files.
 MAUI uses `config` in its app data directory. The standalone server uses
 `config` beside the executable, or the parent of `--boot-file <path>`.
 The init script is always named `init` in that directory; `--init-file` is no
@@ -71,13 +72,20 @@ creation failures are logged when a logger is available and initialization conti
 Creation currently uses the host filesystem because TP3 has no create operation;
 services can read and write existing files through TP3 when filesystem is enabled.
 When filesystem is disabled, defaults can still be created on disk, but `/config`
-is not available through TP3.
+is not available through TP3. The configuration abstraction also supports reading
+service configuration directly from disk when filesystem is disabled.
 
 The standalone server enables Tailscale by default on port 5000; use
 `--tailscale-port` to change it or comment out `service tailscale` to disable it.
 To enable IPC, uncomment `service ipc`; its default port is 5001 and
 `--ipc-port` overrides it. Port flags do not enable a commented-out service.
 Tailscale may require authentication and exposes a listener to the tailnet.
+Its `/config/tail-scale-service/settings.conf` file defaults to `localhost=false`.
+Set `localhost=true` and restart to also listen on `127.0.0.1` using the Tailscale port. This
+local TCP listener is not Tailscale-authenticated; local processes can connect.
+Existing boot files are unchanged: if `service attached` is enabled, it remains
+a separate listener and may conflict with the localhost listener on the same port.
+Disable it in the boot file when using the Tailscale-managed localhost listener.
 
 Both hosts initialize enabled services and then execute the config directory's
 `init` script before starting them. If missing, an empty example script is created.
