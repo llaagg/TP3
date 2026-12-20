@@ -106,7 +106,11 @@ bind /services/filesystem/state /fs
 ```
 
 Enabled services remain available at `/services`; the bind gives the same node another
-path. Bindings are shared by all sessions and live only for the current agent.
+path. Startup bindings form a shared base view for connections and live only for
+the current agent. Each network connection has its own in-memory binding overlay;
+the bind command changes that connection's overlay, shared by its handles but not
+other connections. The overlay is discarded on disconnect and is not restored on
+reconnect. Agent-local calls and the init script modify the shared base view.
 The bind command accepts absolute source and destination paths. Use double-quoted
 paths when they contain spaces, for example `bind "/source with spaces" /target`.
 Inside quotes, use `\"` and `\\` for quotes and backslashes, `\n`, `\r`, `\t`,
@@ -117,7 +121,8 @@ backslashes or `.` and `..` path segments, even when escaped.
 Missing destination directories are created; an existing destination is replaced
 only by a node of the same directory/non-directory kind. File and command
 bindings preserve the source node's behavior and permissions. Directory unions
-and per-session namespaces are not implemented.
+are not implemented. Namespace isolation does not copy data or enforce access
+permissions on shared underlying nodes.
 On Unix, the host filesystem root is `/services/filesystem/state/root`; on
 Windows, drive roots use names such as `/services/filesystem/state/C:`.
 
@@ -142,8 +147,8 @@ so an unresponsive remote can delay startup. Replaying init attaches again.
 Anyone able to access the filesystem service can modify host files writable by the
 server process, and anyone able to write config or invoke init can cause TP3
 commands to execute, including on restart. The TCP server has no authentication;
-restrict access to a trusted, protected network and protect host files. Bindings are
-shared and may expose host or remote resources. If the executable directory is
+restrict access to a trusted, protected network and protect host files. Shared
+startup bindings and connection-local bindings may expose host or remote resources. If the executable directory is
 not writable, provide a writable `--boot-file` path.
 
 ## Mobile SMS

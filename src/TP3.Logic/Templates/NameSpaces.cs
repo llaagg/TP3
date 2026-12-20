@@ -10,11 +10,13 @@ internal class NameSpaces : BaseDirectoryNode, IService
 {
     public NameSpaces(IAgent agent) : base()
     {
-        this.Meta(MetaField.Description, "Manage the agent's shared namespace.");
+        this.Meta(MetaField.Description, "Manage namespace bindings.");
         var control = new BaseDirectoryNode("control");
-        control.AddChild(new BindCommand(agent)
+        control.AddChild(new BindCommand(() => agent.GetTrunk() as Trunk
+                ?? throw new InvalidOperationException("The agent does not support namespace bindings."))
             .Meta(MetaField.Description,
-                "Bind an existing TP3 file or directory to another absolute path in the shared namespace. " +
+                "Bind an existing TP3 file or directory to another absolute path in the session namespace " +
+                "(or the shared namespace when run locally by the agent). " +
                 "Missing destination directories are created; an existing destination is replaced and must have a compatible type. " +
                 "Input: source and destination paths separated by whitespace. Paths may be double-quoted with backslash escapes. " +
                 "Output: Bind complete.")
@@ -30,7 +32,7 @@ internal class NameSpaces : BaseDirectoryNode, IService
     public Task Stop() => Task.CompletedTask;
     public void Dispose() { }
 
-    private sealed class BindCommand(IAgent agent) : BaseControlParamsArgsCommand
+    internal sealed class BindCommand(Func<Trunk> getNamespace) : BaseControlParamsArgsCommand
     {
         public override string Name => "bind";
 
@@ -38,9 +40,7 @@ internal class NameSpaces : BaseDirectoryNode, IService
         {
             if (args is null || args.Length != 2)
                 throw new ArgumentException("Bind requires a source and destination path.");
-            var trunk = agent.GetTrunk() as Trunk
-                ?? throw new InvalidOperationException("The agent does not support shared namespace bindings.");
-            trunk.Bind(args[0], args[1]);
+            getNamespace().Bind(args[0], args[1]);
             using var writer = new StreamWriter(output, leaveOpen: true) { AutoFlush = true };
             await writer.WriteAsync("Bind complete.\n");
         }

@@ -5,8 +5,16 @@ namespace TP3.Agent.Logic.Agent;
 
 public partial class Trunk
 {
+    internal static INode Unwrap(INode node)
+    {
+        while (node is ProjectedNode projected)
+            node = projected.Node;
+        return node;
+    }
+
     private sealed class ProjectedNode(Trunk trunk, string name, INode node, Binding binding) : INode
     {
+        internal INode Node => node;
         public string Id => node.Id;
         public string Name => name;
         public NodeType NodeType => node.NodeType;

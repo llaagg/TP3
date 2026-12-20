@@ -134,9 +134,11 @@ internal class TailscaleTransport : INetworkTransport
         await using (stream.ConfigureAwait(false))
         {
             var session = new TailscaleSession(stream, transport!, this);
+            var registered = false;
             try
             {
                 transport!.NewUserNetworkConnection(session);
+                registered = true;
                 while (!token.IsCancellationRequested)
                 {
                     var message = await TP3Serializer.ReadMessageAsync(stream, token).ConfigureAwait(false);
@@ -165,6 +167,11 @@ internal class TailscaleTransport : INetworkTransport
             catch (Exception ex)
             {
                 logger.LogError(ex, "Tailscale client handler failed.");
+            }
+            finally
+            {
+                if (registered)
+                    transport!.CloseConnection(session);
             }
         }
     }

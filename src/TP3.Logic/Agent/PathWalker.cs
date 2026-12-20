@@ -8,19 +8,13 @@ namespace TP3.Agent.Logic.Agent;
 
 public sealed class PathWalker
 {
-    private readonly Dictionary<string, RegisteredQid> nodesByQid = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object sync = new();
-
     public PathWalker()
     {
     }
 
     public async Task<List<INode>> WalkAsync(TP3WalkRequest request, INode startingNode)
     {
-        var nodes = ResolveNode(startingNode, request.Path);
-        var registered = EnsureRegisteredNodes(nodes).ToList();
-
-        return nodes.ToList();
+        return ResolveNode(startingNode, request.Path).ToList();
     }
 
     private IEnumerable<INode> ResolveNode(INode startingNode, IList<string> requestPath)
@@ -49,44 +43,4 @@ public sealed class PathWalker
         }
     }
 
-    private IEnumerable<NodeInfo> EnsureRegisteredNodes(IEnumerable<INode> nodes)
-    {
-        var result = nodes?.ToList().Select(child => EnsureRegisteredNode(child));
-
-        return result ?? Enumerable.Empty<NodeInfo>();
-    }
-
-    private NodeInfo EnsureRegisteredNode(INode node)
-    {
-        lock (sync)
-        {
-            if (nodesByQid.TryGetValue(node.Id, out var existing))
-            {
-                return new NodeInfo
-                {
-                    Id = existing.Node.Id,
-                    NodeType = existing.NodeType
-                };
-            }
-
-            existing = new RegisteredQid
-            {
-                Node = node,
-                NodeType = node.NodeType,
-            };
-
-            nodesByQid[node.Id] = existing;
-            return new NodeInfo
-            {
-                Id = existing.Node.Id,
-                NodeType = existing.NodeType
-            };
-        }
-    }
-
-    private sealed class RegisteredQid
-    {
-        public required INode Node { get; init; }
-        public required NodeType NodeType { get; init; }
-    }
 }

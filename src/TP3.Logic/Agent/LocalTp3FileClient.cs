@@ -8,6 +8,8 @@ using TP3.Protocol.Crud;
 
 namespace TP3.Agent.Logic.Agent;
 
+internal interface ISharedNamespacePipe { }
+
 internal sealed class LocalTp3FileClient(IAgent agent, ITP3Logger? logger) : ITp3FileClient
 {
     private const uint ChunkSize = 16 * 1024;
@@ -130,7 +132,7 @@ internal sealed class LocalTp3FileClient(IAgent agent, ITP3Logger? logger) : ITp
 
     private static uint GetChunkSize(uint iounit) => Math.Min(iounit == 0 ? ChunkSize : iounit, ChunkSize);
 
-    private sealed class LocalSession : INetworkTransport, INetworkPipe, IDisposable
+    private sealed class LocalSession : INetworkTransport, INetworkPipe, ISharedNamespacePipe, IDisposable
     {
         private readonly IAgent agent;
         private readonly NetworkManager manager;
@@ -175,6 +177,10 @@ internal sealed class LocalTp3FileClient(IAgent agent, ITP3Logger? logger) : ITp
         public Task Init(ITP3Transport transport) => Task.CompletedTask;
         public Task Start() => Task.CompletedTask;
         public void Stop() { }
-        public void Dispose() => manager.Dispose();
+        public void Dispose()
+        {
+            try { TP3Transport.CloseConnection(this); }
+            finally { manager.Dispose(); }
+        }
     }
 }

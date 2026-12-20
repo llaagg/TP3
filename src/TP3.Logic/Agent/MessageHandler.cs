@@ -243,7 +243,10 @@ public class MessageHandler
         // check auth
 #warning TODO: auth
 
-        var trunk = this.agent.GetTrunk();
+        var trunk = incomingNetworkSession is ISharedNamespacePipe
+            ? this.agent.GetTrunk()
+            : incomingNetworkSession.TP3Transport.GetOrCreateNamespace(
+                incomingNetworkSession, () => new SessionNamespace(this.agent.GetTrunk()));
 
         // register Tag
         incomingNetworkSession.TP3Transport.AttachTag(tag, trunk, incomingNetworkSession);

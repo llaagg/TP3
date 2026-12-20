@@ -47,6 +47,28 @@ public class TP3Transport : ITP3Transport
         this.networkManager.NetworkSessions.AddSession(session);
     }
 
+    public INode GetOrCreateNamespace(INetworkPipe session, Func<INode> createNamespace) =>
+        networkManager.NetworkSessions.GetOrCreateNamespace(session, createNamespace);
+
+    public void CloseConnection(INetworkPipe session)
+    {
+        List<Exception>? errors = null;
+        foreach (var pointer in networkManager.NetworkSessions.RemoveSession(session))
+        {
+            try
+            {
+                pointer.Data?.Close();
+            }
+            catch (Exception ex)
+            {
+                logger?.LogError(ex, "Error closing data stream on disconnect.");
+                (errors ??= []).Add(ex);
+            }
+        }
+        if (errors is not null)
+            throw new AggregateException("Failed to close one or more data streams on disconnect.", errors);
+    }
+
     public INode GetNode(INetworkPipe incomingTransport, string tag)
     {
         INode result = this.networkManager.NetworkSessions.FindNode(incomingTransport, tag);

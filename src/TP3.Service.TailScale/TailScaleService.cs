@@ -13,7 +13,7 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
     public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
         new Dictionary<string, string>
         {
-            ["settings.conf"] = "# Enable unauthenticated localhost traffic (restart to apply).\nlocalhost=false\n"
+            ["settings.conf"] = $"# Enable unauthenticated localhost traffic (restart to apply).{Environment.NewLine}localhost=false{Environment.NewLine}"
         };
 
     public TailScaleService(ITP3Logger logger, int port)

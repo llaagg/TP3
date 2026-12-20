@@ -95,7 +95,7 @@ public class IpcTransport : INetworkTransport
     {
         await using var networkStream = client.GetStream();
     
-        var session = new IpcSession(client, networkStream, this.transport, this, nameof(IpcTransport));
+        var session = new IpcSession(client, networkStream, this.transport, this, Guid.NewGuid().ToString("N"));
 
         this.transport.NewUserNetworkConnection(session);
 
@@ -120,7 +120,8 @@ public class IpcTransport : INetworkTransport
         finally
         {
             currentSession.Value = previousSession;
-            client.Close();
+            try { this.transport.CloseConnection(session); }
+            finally { client.Close(); }
         }
     }
 

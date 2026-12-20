@@ -11,6 +11,8 @@ public interface ITP3Transport : IDisposable
     Task Send(INetworkPipe session, TP3Message message);
     Task Init(INetworkManager agentHost, IRouter router);
     void NewUserNetworkConnection(INetworkPipe session);
+    INode GetOrCreateNamespace(INetworkPipe session, Func<INode> createNamespace);
+    void CloseConnection(INetworkPipe session);
     INode GetNode(INetworkPipe incomingTransport, string tag);
     void AttachTag(string tag, INode rootNode, INetworkPipe incomingNetworkSession);
     Task<ITP3DataStream> GetData(INetworkPipe incomingTransport, string tag);

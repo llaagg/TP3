@@ -197,6 +197,8 @@ public class TailscaleTransportTests
 
             transport.Stop();
             await Task.WhenAll(handler1, handler2).WaitAsync(timeout.Token);
+            A.CallTo(() => protocol.CloseConnection(sessions[0])).MustHaveHappenedOnceExactly();
+            A.CallTo(() => protocol.CloseConnection(sessions[1])).MustHaveHappenedOnceExactly();
         }
         finally
         {
@@ -249,6 +251,8 @@ public class TailscaleTransportTests
             var settings = await configuration.ReadTextAsync(service.Name, "settings.conf");
             Assert.Contains(enabled ? "localhost=true" : "localhost=false", settings);
             Assert.Contains("# ", settings);
+            if (!enabled)
+                Assert.Equal($"# Enable unauthenticated localhost traffic (restart to apply).{Environment.NewLine}localhost=false{Environment.NewLine}", settings);
         }
         finally
         {

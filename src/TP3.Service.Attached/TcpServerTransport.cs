@@ -125,7 +125,8 @@ public class TcpServerTransport : INetworkTransport
         }
         finally
         {
-            client.Close();
+            try { this.transport.CloseConnection(session); }
+            finally { client.Close(); }
         }
     }
 
