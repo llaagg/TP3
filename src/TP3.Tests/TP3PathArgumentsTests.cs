@@ -4,6 +4,14 @@ namespace TP3.Tests;
 
 public class TP3PathArgumentsTests
 {
+    [Fact]
+    public void PathSplitPreservesWhitespaceInSegments()
+    {
+        Assert.Equal(
+            new[] { "tmp", " config ", "settings.conf" },
+            TP3Path.Split("/tmp/ config /settings.conf"));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("/path with spaces/\"quoted\"")]

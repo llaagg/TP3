@@ -11,7 +11,7 @@ public static class TP3Path
             return [];
         }
 
-        var segments = path.Split(Separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var segments = path.Split(Separator, StringSplitOptions.RemoveEmptyEntries);
         foreach (var segment in segments)
         {
             Validate(segment);
