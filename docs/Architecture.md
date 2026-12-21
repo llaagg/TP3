@@ -28,11 +28,9 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 
 ## PGP code
 
-`TP3.Security.PgpCrypt` contains the imported PGP and plaintext mnemonic recovery
-code. It is not integrated into TP3 identity or authentication. Generated
-private keys and recovery phrases are unprotected, and decryption does not verify
-message integrity or sender signatures. Do not rely on it for identity or
-security until those limitations are addressed.
+`TP3.Security.PgpCrypt` contains PGP and plaintext mnemonic recovery code used
+by the PGP service. Its encryption/decryption helpers do not verify message
+integrity or sender signatures. Do not rely on them for secure messaging.
 
 Every `TP3Message` can carry a `signature`, regardless of its payload type.
 This is preparation for signing every network message: TP3 does **not** yet sign
@@ -112,15 +110,18 @@ is not available through TP3. The configuration abstraction also supports readin
 service configuration directly from disk when filesystem is disabled.
 
 The `pgp` service is enabled by default in newly generated boot files. To enable
-it in an existing boot file, add `service pgp` and restart. Write a PGP user ID
-to `/services/pgp/control/init` and read the response
-to create an identity once; repeating the command does not replace it.
+it in an existing boot file, add `service pgp` and restart. On startup it creates
+an identity if none exists, using the local username and hostname as
+`username@hostname`. Existing identities are preserved.
+The `/services/pgp/control/init` command also preserves an existing identity.
 `/services/pgp/state/status` reports initialization and `state/public-key`
-exposes the armored public key. The encrypted private key and its generated
-passphrase are stored together with the public key in `config/pgp/identity.json`.
+exposes the armored public key. The user ID, public key and plaintext recovery
+mnemonic are stored in `config/pgp/identity.json`; the private key is regenerated
+from the mnemonic on startup and no passphrase is used. Anyone who can read the
+mnemonic can recreate the private key. Existing identities in the previous
+format must be manually replaced; doing so creates a different key.
 On Unix the identity file is created owner-readable and owner-writable only;
-on Windows it inherits the directory ACL. The passphrase is stored alongside
-the key, so it does not protect against access to this file. In particular,
+on Windows it inherits the directory ACL. In particular,
 the filesystem service exposes the config directory to TP3 clients: only enable
 this service where access to the config directory is trusted. The signing
 interface does not establish trust in public keys, and signed TP3 messages

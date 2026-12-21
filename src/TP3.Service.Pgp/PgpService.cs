@@ -1,15 +1,12 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Org.BouncyCastle.Bcpg;
 using Org.BouncyCastle.Bcpg.OpenPgp;
-using Org.BouncyCastle.Crypto;
-using Org.BouncyCastle.Crypto.Generators;
-using Org.BouncyCastle.Security;
 using TP3.Interfaces;
 using TP3.Protocol;
 using TP3.Protocol.Base;
+using TP3.Security;
 
 namespace TP3.Service.Pgp;
 
@@ -18,7 +15,7 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
     private readonly string directory;
     private readonly string identityPath;
     private readonly SemaphoreSlim gate = new(1, 1);
-    private PgpIdentity? identity;
+    private PgpKeyMaterial? identity;
 
     public PgpService(string configDirectory) : base("pgp")
     {
@@ -38,8 +35,7 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
 
     public async Task Init(IAgent me)
     {
-        if (File.Exists(identityPath))
-            identity = await ReadIdentity();
+        await Initialize($"{Environment.UserName}@{Environment.MachineName}");
     }
 
     public Task Start() => Task.CompletedTask;
@@ -60,7 +56,8 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
                 return false;
             }
 
-            var generated = GenerateIdentity(userId);
+            var generated = PgpCrypt.GenerateKeyPair(userId);
+            var stored = new PgpIdentity(userId, generated.mnemonic, generated.publicKey);
             Directory.CreateDirectory(directory);
             var temporary = Path.Combine(directory, $".identity-{Guid.NewGuid():N}.tmp");
             try
@@ -76,13 +73,13 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
                     options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
                 await using (var file = new FileStream(temporary, options))
                 {
-                    await JsonSerializer.SerializeAsync(file, generated, PgpJsonContext.Default.PgpIdentity);
+                    await JsonSerializer.SerializeAsync(file, stored, PgpJsonContext.Default.PgpIdentity);
                     await file.FlushAsync();
                 }
                 try
                 {
                     File.Move(temporary, identityPath);
-                    identity = generated;
+                    identity = new PgpKeyMaterial(generated.publicKey, generated.privateKey);
                     return true;
                 }
                 catch (IOException) when (File.Exists(identityPath))
@@ -102,49 +99,34 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
         }
     }
 
-    private async Task<PgpIdentity> ReadIdentity()
+    private async Task<PgpKeyMaterial> ReadIdentity()
     {
         await using var file = File.OpenRead(identityPath);
         var stored = await JsonSerializer.DeserializeAsync(file, PgpJsonContext.Default.PgpIdentity)
             ?? throw new InvalidDataException("PGP identity is empty.");
-        if (string.IsNullOrWhiteSpace(stored.PublicKey) || string.IsNullOrWhiteSpace(stored.PrivateKey) ||
-            string.IsNullOrWhiteSpace(stored.Passphrase))
+        if (string.IsNullOrWhiteSpace(stored.UserId) || string.IsNullOrWhiteSpace(stored.Mnemonic) ||
+            string.IsNullOrWhiteSpace(stored.PublicKey))
             throw new InvalidDataException("PGP identity is incomplete.");
-        var secret = ReadSecretKey(stored.PrivateKey);
+        if (!PgpCrypt.IsValidMnemonic(stored.Mnemonic))
+            throw new InvalidDataException("PGP identity mnemonic is invalid.");
+        var recovered = PgpCrypt.RecoverKeyPair(stored.Mnemonic, stored.UserId);
+        var secret = ReadSecretKey(recovered.privateKey);
         var publicKey = ReadPublicKey(stored.PublicKey);
-        if (!secret.PublicKey.GetFingerprint().SequenceEqual(publicKey.GetFingerprint()) ||
-            secret.ExtractPrivateKey(stored.Passphrase.ToCharArray()) is null)
+        if (!publicKey.GetUserIds().Cast<string>().Contains(stored.UserId, StringComparer.Ordinal) ||
+            !secret.PublicKey.GetFingerprint().SequenceEqual(publicKey.GetFingerprint()) ||
+            secret.ExtractPrivateKey(Array.Empty<char>()) is null)
             throw new InvalidDataException("PGP identity keys do not match.");
-        return stored;
+        return new PgpKeyMaterial(stored.PublicKey, recovered.privateKey);
     }
 
-    private PgpIdentity GetIdentity() => identity ?? throw new InvalidOperationException("PGP service is not initialized.");
-
-    private static PgpIdentity GenerateIdentity(string userId)
-    {
-        var random = new SecureRandom();
-        var generator = new RsaKeyPairGenerator();
-        generator.Init(new KeyGenerationParameters(random, 2048));
-        var pair = new PgpKeyPair(PublicKeyAlgorithmTag.RsaGeneral, generator.GenerateKeyPair(), DateTime.UtcNow);
-        var passphrase = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-        var rings = new PgpKeyRingGenerator(PgpSignature.DefaultCertification, pair, userId,
-            SymmetricKeyAlgorithmTag.Aes256, passphrase.ToCharArray(), true, null, null, random);
-        using var publicStream = new MemoryStream();
-        using (var armor = new ArmoredOutputStream(publicStream))
-            rings.GeneratePublicKeyRing().Encode(armor);
-        using var privateStream = new MemoryStream();
-        using (var armor = new ArmoredOutputStream(privateStream))
-            rings.GenerateSecretKeyRing().Encode(armor);
-        return new PgpIdentity(Encoding.UTF8.GetString(publicStream.ToArray()),
-            Encoding.UTF8.GetString(privateStream.ToArray()), passphrase);
-    }
+    private PgpKeyMaterial GetIdentity() => identity ?? throw new InvalidOperationException("PGP service is not initialized.");
 
     public byte[] Sign(ReadOnlyMemory<byte> message)
     {
         var stored = GetIdentity();
         var secret = ReadSecretKey(stored.PrivateKey);
         var signer = new PgpSignatureGenerator(secret.PublicKey.Algorithm, HashAlgorithmTag.Sha256);
-        signer.InitSign(PgpSignature.BinaryDocument, secret.ExtractPrivateKey(stored.Passphrase.ToCharArray()));
+        signer.InitSign(PgpSignature.BinaryDocument, secret.ExtractPrivateKey(Array.Empty<char>()));
         var bytes = message.ToArray();
         signer.Update(bytes, 0, bytes.Length);
         using var output = new MemoryStream();
@@ -200,7 +182,9 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
     }
 }
 
-internal sealed record PgpIdentity(string PublicKey, string PrivateKey, string Passphrase);
+internal sealed record PgpIdentity(string UserId, string Mnemonic, string PublicKey);
+
+internal sealed record PgpKeyMaterial(string PublicKey, string PrivateKey);
 
 [JsonSerializable(typeof(PgpIdentity))]
 internal partial class PgpJsonContext : JsonSerializerContext;

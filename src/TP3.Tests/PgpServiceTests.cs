@@ -3,6 +3,7 @@ using System.Text.Json;
 using FakeItEasy;
 using Org.BouncyCastle.Bcpg.OpenPgp;
 using TP3.Interfaces;
+using TP3.Security;
 using TP3.Service.Pgp;
 using Tp3Agent = TP3.Agent.Logic.Agent.Agent;
 
@@ -13,28 +14,33 @@ public sealed class PgpServiceTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), "tp3-pgp-tests-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public async Task InitializePersistsProtectedKeysAndSignsAfterRestart()
+    public async Task InitializePersistsMnemonicAndSignsAfterRestart()
     {
         using var service = new PgpService(directory);
-        await service.Init(A.Fake<IAgent>());
         Assert.Equal("uninitialized", await ReadState(service, "status"));
         Assert.Throws<InvalidOperationException>(() => service.Sign("test"u8.ToArray()));
         await Assert.ThrowsAsync<ArgumentException>(() => RunInit(service, " "));
-        Assert.Equal("PGP initialized.", await RunInit(service, "Alice <alice@example.test>"));
+        await service.Init(A.Fake<IAgent>());
         Assert.Equal("initialized", await ReadState(service, "status"));
         var publicKey = await ReadState(service, "public-key");
         var path = Path.Combine(directory, "pgp", "identity.json");
         var saved = await File.ReadAllTextAsync(path);
         using var json = JsonDocument.Parse(saved);
-        var passphrase = json.RootElement.GetProperty("Passphrase").GetString()!;
-        var privateKey = json.RootElement.GetProperty("PrivateKey").GetString()!;
+        var mnemonic = json.RootElement.GetProperty("Mnemonic").GetString()!;
+        var userId = $"{Environment.UserName}@{Environment.MachineName}";
+        Assert.Equal(userId, json.RootElement.GetProperty("UserId").GetString());
+        Assert.True(PgpCrypt.IsValidMnemonic(mnemonic));
+        Assert.False(json.RootElement.TryGetProperty("Passphrase", out _));
+        Assert.False(json.RootElement.TryGetProperty("PrivateKey", out _));
         Assert.Equal(publicKey, json.RootElement.GetProperty("PublicKey").GetString());
+        var recovered = PgpCrypt.RecoverKeyPair(mnemonic, userId);
+        var privateKey = recovered.privateKey;
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(privateKey));
         var ring = new PgpSecretKeyRingBundle(PgpUtilities.GetDecoderStream(input))
             .GetKeyRings().Cast<PgpSecretKeyRing>().Single();
         var secret = ring.GetSecretKey();
-        Assert.ThrowsAny<Exception>(() => secret.ExtractPrivateKey("wrong".ToCharArray()));
-        Assert.NotNull(secret.ExtractPrivateKey(passphrase.ToCharArray()));
+        Assert.Equal(Org.BouncyCastle.Bcpg.SymmetricKeyAlgorithmTag.Null, secret.KeyEncryptionAlgorithm);
+        Assert.NotNull(secret.ExtractPrivateKey(Array.Empty<char>()));
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
 
@@ -46,6 +52,7 @@ public sealed class PgpServiceTests : IDisposable
         ICryptography crypto = restarted;
         var signature = crypto.Sign("hello"u8.ToArray());
         Assert.True(crypto.Verify("hello"u8.ToArray(), signature, publicKey));
+        Assert.True(crypto.Verify("hello"u8.ToArray(), signature, recovered.publicKey));
         Assert.False(crypto.Verify("changed"u8.ToArray(), signature, publicKey));
         var otherKey = TP3.Security.PgpCrypt.GenerateKeyPair("other@example.test").publicKey;
         Assert.False(crypto.Verify("hello"u8.ToArray(), signature, otherKey));
@@ -56,9 +63,8 @@ public sealed class PgpServiceTests : IDisposable
     {
         using var first = new PgpService(directory);
         using var second = new PgpService(directory);
-        var results = await Task.WhenAll(Task.Run(() => RunInit(first, "one")), Task.Run(() => RunInit(second, "two")));
-        Assert.Contains("PGP initialized.", results);
-        Assert.Contains("PGP already initialized.", results);
+        await Task.WhenAll(Task.Run(() => first.Init(A.Fake<IAgent>())),
+            Task.Run(() => second.Init(A.Fake<IAgent>())));
         Assert.Equal(await ReadState(first, "public-key"), await ReadState(second, "public-key"));
     }
 
@@ -68,12 +74,27 @@ public sealed class PgpServiceTests : IDisposable
         using var service = new PgpService(directory);
         using var agent = new Tp3Agent(services: [service]);
         await agent.Init();
-        Assert.Equal("uninitialized", await agent.Files.ReadAllTextAsync("/services/pgp/state/status"));
-        Assert.Equal("PGP initialized.",
+        Assert.Equal("PGP already initialized.",
             await agent.Files.ExecuteTextAsync("/services/pgp/control/init", "Alice <alice@example.test>"));
         Assert.Equal("initialized", await agent.Files.ReadAllTextAsync("/services/pgp/state/status"));
         Assert.Contains("BEGIN PGP PUBLIC KEY BLOCK",
             await agent.Files.ReadAllTextAsync("/services/pgp/state/public-key"));
+    }
+
+    [Fact]
+    public async Task StartupPreservesExistingIdentityWithDifferentUserId()
+    {
+        using var service = new PgpService(directory);
+        await RunInit(service, "Alice");
+        var path = Path.Combine(directory, "pgp", "identity.json");
+        var saved = await File.ReadAllTextAsync(path);
+
+        using var restarted = new PgpService(directory);
+        await restarted.Init(A.Fake<IAgent>());
+
+        Assert.Equal(saved, await File.ReadAllTextAsync(path));
+        using var identity = JsonDocument.Parse(saved);
+        Assert.Equal(identity.RootElement.GetProperty("PublicKey").GetString(), await ReadState(restarted, "public-key"));
     }
 
     [Fact]
@@ -87,6 +108,39 @@ public sealed class PgpServiceTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(A.Fake<IAgent>()));
         await Assert.ThrowsAsync<InvalidDataException>(() => RunInit(service, "Alice"));
         Assert.Equal("{}", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task InvalidMnemonicIsNotReplaced()
+    {
+        using var service = new PgpService(directory);
+        await RunInit(service, "Alice");
+        var path = Path.Combine(directory, "pgp", "identity.json");
+        using var original = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+        var publicKey = original.RootElement.GetProperty("PublicKey").GetString();
+        var invalid = JsonSerializer.Serialize(new { UserId = "Alice", Mnemonic = "invalid", PublicKey = publicKey });
+        await File.WriteAllTextAsync(path, invalid);
+
+        using var restarted = new PgpService(directory);
+        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.Init(A.Fake<IAgent>()));
+        Assert.Equal(invalid, await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task IdentityWithMismatchedUserIdIsRejected()
+    {
+        using var service = new PgpService(directory);
+        await RunInit(service, "Alice");
+        var path = Path.Combine(directory, "pgp", "identity.json");
+        using var original = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+        var mnemonic = original.RootElement.GetProperty("Mnemonic").GetString();
+        var publicKey = original.RootElement.GetProperty("PublicKey").GetString();
+        var invalid = JsonSerializer.Serialize(new { UserId = "Bob", Mnemonic = mnemonic, PublicKey = publicKey });
+        await File.WriteAllTextAsync(path, invalid);
+
+        using var restarted = new PgpService(directory);
+        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.Init(A.Fake<IAgent>()));
+        Assert.Equal(invalid, await File.ReadAllTextAsync(path));
     }
 
     private static async Task<string> RunInit(PgpService service, string userId)

@@ -48,7 +48,7 @@ public static partial class PgpCrypt
             PgpSignature.DefaultCertification,
             pgpKeyPair,
             userId,
-            SymmetricKeyAlgorithmTag.Aes256,
+            SymmetricKeyAlgorithmTag.Null,
             string.Empty.ToCharArray(),
             true,
             null,
