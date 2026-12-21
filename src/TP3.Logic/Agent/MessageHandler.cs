@@ -23,6 +23,12 @@ public class MessageHandler
 
     public async Task Handle(INetworkPipe incomingTransport, TP3Message request)
     {
+        if (request.Signature is not null)
+        {
+            await router.Respond(this.agent, CreateErrorMessage(request.Tag, "signed_messages_not_supported"), incomingTransport);
+            return;
+        }
+
         switch (request.PayloadCase)
         {
             case TP3Message.PayloadOneofCase.WalkRequest:

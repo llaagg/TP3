@@ -13,3 +13,7 @@ Connect TP3 servers on devices such as phones, computers, and TVs, then expose s
 - **Server configuration:** Add and manage connected TP3 servers.
 - **Authentication:** Restrict access to trusted users and clients.
   - identify user (pgp signature)
+
+## Next Ideas
+
+- **GitHub plugin:** Expose repositories, issues, and pull requests through TP3.

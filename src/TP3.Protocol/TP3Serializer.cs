@@ -37,7 +37,10 @@ public static class TP3Serializer
 
         var payload = new byte[payloadLength];
         await ReadExactAsync(stream, payload, cancellationToken).ConfigureAwait(false);
-        return BinarySerializer.DeserializePayload(payload);
+        var message = BinarySerializer.DeserializePayload(payload);
+        if (message.Signature is not null)
+            throw new InvalidDataException("Signed TP3 messages are not supported yet.");
+        return message;
     }
 
     private static byte[] BuildPacket(byte[] header, byte[] payload)

@@ -34,6 +34,34 @@ private keys and recovery phrases are unprotected, and decryption does not verif
 message integrity or sender signatures. Do not rely on it for identity or
 security until those limitations are addressed.
 
+Every `TP3Message` can carry a `signature`, regardless of its payload type.
+This is preparation for signing every network message: TP3 does **not** yet sign
+or verify messages, and rejects messages with a signature. Existing unsigned
+traffic remains unchanged and is not authenticated by this schema.
+
+The signature contains the exact serialized `TP3SigningContext` and a binary
+detached OpenPGP signature. The version 1 signature input is, in order:
+
+1. UTF-8 `TP3-SIGNED-MESSAGE-v1` followed by a zero byte.
+2. The context length as an unsigned 64-bit big-endian integer, then the exact
+   context bytes.
+3. The length, in the same format, of the original serialized `TP3Message`
+   with its entire `signature` field removed, then those exact message bytes.
+
+The last part includes the tag, payload type and contents, and any unknown
+fields. Verification must use the original wire bytes, not a reserialized
+message, and reject malformed input or multiple signature fields.
+
+Before signed messages can be accepted, the implementation must define and
+enforce trusted signer keys, session establishment and signature algorithm
+policy. Version 1 context must identify the signer by its full OpenPGP key
+fingerprint, a securely established session, message direction and a per-direction
+sequence number. Receivers must verify the signature against the trusted key,
+match the session and direction, and reject replayed sequence numbers before
+processing a message. Signature enforcement and any transition
+away from unsigned clients require explicit configuration or negotiation to
+prevent downgrade.
+
 ## Resource Model
 
 - Node is the core abstraction.

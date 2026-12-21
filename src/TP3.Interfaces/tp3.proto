@@ -18,6 +18,7 @@ message NodeInfo {
 
 message TP3Message {
     string tag = 2;
+    TP3MessageSignature signature = 3;
 
     oneof payload {
         TP3WalkRequest walkRequest = 10;
@@ -34,6 +35,27 @@ message TP3Message {
         TP3ClunkResponse clunkResponse = 21;
         TP3Error error = 22;
     }
+}
+
+message TP3MessageSignature {
+    // Exact serialized TP3SigningContext bytes.
+    bytes context = 1;
+    // Binary detached OpenPGP signature; see the signing rules in Architecture.md.
+    bytes value = 2;
+}
+
+message TP3SigningContext {
+    uint32 version = 1;
+    bytes sessionId = 2;
+    uint64 sequence = 3;
+    bytes signerFingerprint = 4;
+    TP3MessageDirection direction = 5;
+}
+
+enum TP3MessageDirection {
+    DirectionUnspecified = 0;
+    Request = 1;
+    Response = 2;
 }
 
 message TP3WalkRequest {
