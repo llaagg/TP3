@@ -26,6 +26,14 @@ It should provide:
 
 This layer enables consistent behavior across heterogeneous endpoints (PC, Android/Android TV, iOS), even when node data is backed by different local systems.
 
+## PGP code
+
+`TP3.Security.PgpCrypt` contains the imported PGP and plaintext mnemonic recovery
+code. It is not integrated into TP3 identity or authentication. Generated
+private keys and recovery phrases are unprotected, and decryption does not verify
+message integrity or sender signatures. Do not rely on it for identity or
+security until those limitations are addressed.
+
 ## Resource Model
 
 - Node is the core abstraction.

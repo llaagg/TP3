@@ -5,6 +5,11 @@
     <ProjectReference Include="..\TP3.Interfaces\TP3.Interfaces.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.10" />
+    <EmbeddedResource Include="Mnemonic\wordlist4096.txt" LogicalName="TP3.Security.Mnemonic.wordlist4096.txt" />
+  </ItemGroup>
   
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
