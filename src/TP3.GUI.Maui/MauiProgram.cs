@@ -54,7 +54,6 @@ public static class MauiProgram
 		if (boot.IsEnabled("ipc")) builder.Services.AddSingleton<IService>(serviceProvider =>
 			{
 				return new TP3.Service.IPC.IpcService(
-					port: TP3Consts.DefaultIPCPort,
 					serviceProvider.GetRequiredService<ITP3Logger>());
 			});
 		if (boot.IsEnabled("personal-system")) builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();

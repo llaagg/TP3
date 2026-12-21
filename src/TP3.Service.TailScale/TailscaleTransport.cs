@@ -25,6 +25,7 @@ internal class TailscaleTransport : INetworkTransport
 
     internal IPEndPoint? LocalEndpoint { get; private set; }
     internal bool LocalhostEnabled => localhost;
+    internal int Port => port;
 
     public Task Init(ITP3Transport transport)
     {

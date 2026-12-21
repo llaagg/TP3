@@ -127,10 +127,11 @@ this service where access to the config directory is trusted. The signing
 interface does not establish trust in public keys, and signed TP3 messages
 are not yet supported.
 
-The standalone server enables Tailscale by default on port 5000; use
-`--tailscale-port` to change it or comment out `service tailscale` to disable it.
-To enable IPC, uncomment `service ipc`; its default port is 5001 and
-`--ipc-port` overrides it. Port flags do not enable a commented-out service.
+The standalone server enables Tailscale by default on port 5000; set `port`
+in `config/tail-scale-service/settings.conf` to change it or comment out
+`service tailscale` to disable it. To enable IPC, uncomment `service ipc`;
+its default port is 5001 and can be changed in `config/ipc-service/settings.conf`.
+Restart after changing service settings.
 Tailscale may require authentication and exposes a listener to the tailnet.
 Its `/config/tail-scale-service/settings.conf` file defaults to `localhost=false`.
 Set `localhost=true` and restart to also listen on `127.0.0.1` using the Tailscale port. This

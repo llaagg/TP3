@@ -8,6 +8,7 @@ using TP3.Messages;
 using TP3.Protocol;
 using TP3.Protocol.Client;
 using TP3.Service.FileSystem;
+using TP3.Service.IPC;
 using TP3.Service.TailScale;
 
 namespace TP3.Tests;
@@ -216,7 +217,7 @@ public class TailscaleTransportTests
         var error = new InvalidOperationException("registration failed");
         A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
             .Returns(Task.FromException<ITP3Transport>(error));
-        using var service = new TailScaleService(A.Fake<ITP3Logger>(), 1234);
+        using var service = new TailScaleService(A.Fake<ITP3Logger>());
 
         Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => service.Init(agent)));
     }
@@ -237,22 +238,23 @@ public class TailscaleTransportTests
             A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
                 .Invokes((INetworkTransport transport) => registered = (TailscaleTransport)transport)
                 .Returns(A.Fake<ITP3Transport>());
-            using var service = new TailScaleService(A.Fake<ITP3Logger>(), 1234);
+            using var service = new TailScaleService(A.Fake<ITP3Logger>());
             if (enabled)
             {
                 await configuration.EnsureDefaultsAsync(service.Name, service.DefaultConfigFiles);
                 await File.WriteAllTextAsync(Path.Combine(directory, service.Name, "settings.conf"),
-                    "# enable localhost traffic\nlocalhost=true\n");
+                    "# enable localhost traffic\nlocalhost=true\nport=6123\n");
             }
 
             await service.Init(agent);
             Assert.NotNull(registered);
             Assert.Equal(enabled, registered.LocalhostEnabled);
+            Assert.Equal(enabled ? 6123 : 5000, registered.Port);
             var settings = await configuration.ReadTextAsync(service.Name, "settings.conf");
             Assert.Contains(enabled ? "localhost=true" : "localhost=false", settings);
             Assert.Contains("# ", settings);
             if (!enabled)
-                Assert.Equal($"# Enable unauthenticated localhost traffic (restart to apply).{Environment.NewLine}localhost=false{Environment.NewLine}", settings);
+                Assert.Contains("port=5000", settings);
         }
         finally
         {
@@ -265,17 +267,55 @@ public class TailscaleTransportTests
     [InlineData("localhost=true\nlocalhost=false")]
     [InlineData("# missing setting")]
     [InlineData("unknown=true")]
+    [InlineData("localhost=false\nport=0")]
+    [InlineData("localhost=false\nport=65536")]
+    [InlineData("localhost=false\nport=abc")]
+    [InlineData("localhost=false\nport=5000\nport=5001")]
     public async Task ServiceRejectsInvalidLocalhostSetting(string settings)
     {
         var configuration = A.Fake<IServiceConfiguration>();
         var agent = A.Fake<IAgent>();
         A.CallTo(() => agent.Configuration).Returns(configuration);
         A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns(settings);
-        using var service = new TailScaleService(A.Fake<ITP3Logger>(), 1234);
+        using var service = new TailScaleService(A.Fake<ITP3Logger>());
 
         await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(agent));
         A.CallTo(() => agent.AddTransport(A<INetworkTransport>._)).MustNotHaveHappened();
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.Start());
+    }
+
+    [Theory]
+    [InlineData("port=6124", 6124)]
+    [InlineData("# default", 5001)]
+    public async Task IpcServiceReadsConfiguredPort(string settings, int expectedPort)
+    {
+        var configuration = A.Fake<IServiceConfiguration>();
+        var agent = A.Fake<IAgent>();
+        A.CallTo(() => agent.Configuration).Returns(configuration);
+        A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns(settings);
+        A.CallTo(() => agent.AddTransport(A<INetworkTransport>._)).Returns(A.Fake<ITP3Transport>());
+        using var service = new IpcService(A.Fake<ITP3Logger>());
+
+        await service.Init(agent);
+
+        Assert.Equal(expectedPort, service.Port);
+    }
+
+    [Theory]
+    [InlineData("port=0")]
+    [InlineData("port=65536")]
+    [InlineData("port=not-a-number")]
+    [InlineData("port=5001\nport=5002")]
+    public async Task IpcServiceRejectsInvalidPort(string settings)
+    {
+        var configuration = A.Fake<IServiceConfiguration>();
+        var agent = A.Fake<IAgent>();
+        A.CallTo(() => agent.Configuration).Returns(configuration);
+        A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns(settings);
+        using var service = new IpcService(A.Fake<ITP3Logger>());
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(agent));
+        A.CallTo(() => agent.AddTransport(A<INetworkTransport>._)).MustNotHaveHappened();
     }
 
     [Fact]

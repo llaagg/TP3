@@ -19,6 +19,7 @@
     <ProjectReference Include="..\TP3.Logic\TP3.Logic.csproj" />
     <ProjectReference Include="..\TP3.Security\TP3.Security.csproj" />
     <ProjectReference Include="..\TP3.Service.FileSystem\TP3.Service.FileSystem.csproj" />
+    <ProjectReference Include="..\TP3.Service.IPC\TP3.Service.IPC.csproj" />
     <ProjectReference Include="..\TP3.Service.Attached\TP3.Service.Attached.csproj" />
     <ProjectReference Include="..\TP3.Service.DataBase\TP3.Service.DataBase.csproj" />
     <ProjectReference Include="..\TP3.Service.Mobile\TP3.Service.Mobile.csproj" />

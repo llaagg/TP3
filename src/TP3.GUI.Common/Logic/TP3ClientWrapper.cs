@@ -24,11 +24,11 @@ public class TP3ClientWrapper
 
     public string Status { get; private set; } = "Idle";
 
-    public TP3ClientWrapper(ITP3Logger? logger = null)
+    public TP3ClientWrapper(ITP3Logger? logger = null, string host = "127.0.0.1", int port = 5000)
     {
         this.logger = logger;
 
-        ipcClient = new TP3.Protocol.Client.TP3Client();
+        ipcClient = new TP3.Protocol.Client.TP3Client(port, logger, host: host);
         
         // get hostname and user name
         var hostname = Environment.MachineName;

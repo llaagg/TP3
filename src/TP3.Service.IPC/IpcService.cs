@@ -4,18 +4,21 @@ using TP3.Protocol.Base;
 
 namespace TP3.Service.IPC;
 
-public class IpcService : BaseDirectoryNode, IService
+public class IpcService : BaseDirectoryNode, IService, IServiceConfigDefaults
 {
-    public IpcService(int port, ITP3Logger? logger) : 
+    public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
+        new Dictionary<string, string> { ["settings.conf"] = $"# Restart to apply changes.{Environment.NewLine}port=5001{Environment.NewLine}" };
+
+    public IpcService(ITP3Logger? logger) :
         base()
     {
-        this.Port = port;
+        this.Port = 5001;
         this.logger = logger;
 
         this.State = new StateNode(this);
     }
 
-    public int Port { get; }
+    public int Port { get; private set; }
 
     private ITP3Logger? logger;
     public IpcTransport? transport = null;
@@ -27,6 +30,11 @@ public class IpcService : BaseDirectoryNode, IService
     public async Task Init(IAgent me)
     {
         this.logger?.LogInformation("Initializing IPC service...");
+
+        var configuration = me.Configuration ?? throw new InvalidOperationException("IPC configuration is unavailable.");
+        await this.EnsureDefaultsAsync(me);
+        var settings = ServiceSettings.Parse(await configuration.ReadTextAsync(Name, "settings.conf"), "port");
+        this.Port = ServiceSettings.Port(settings, 5001);
 
         this.transport = new IpcTransport(this.Port, this.logger);
 

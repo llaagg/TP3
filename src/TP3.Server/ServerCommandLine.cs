@@ -16,25 +16,16 @@ public static class ServerCommandLine
 {
     public static Task<int> RunAsync(string[] args, ITP3Logger logger)
     {
-        var portOption = new Option<int>(new[] { "--port", "-p" }, () => 5000, "Port to listen on");
-        var ipcPortOption = new Option<int?>(new[] { "--ipc-port", "-i" }, () => null, 
-        "IPC port to connect to or listen on");
-        var tailscalePortOption = new Option<int?>(new[] { "--tailscale-port", "-t" }, () => null, "Tailscale port to connect to or listen on");
         var bootFileOption = new Option<string>("--boot-file",
             () => Path.Combine(AppContext.BaseDirectory, "config", "boot.tp3"),
             "Host service configuration path");
-        var messageArgument = new Argument<string>("message", "Message to send to IPC server");
 
         var runCommand = new Command("run", "Start the agent host")
         {
-            portOption,
-            ipcPortOption,
-            tailscalePortOption,
             bootFileOption
         };
-        runCommand.SetHandler(async (int port, int? ipcPort, int? tailscalePort, string bootFile) =>
-            await ExecuteStart(port, ipcPort, tailscalePort, bootFile, logger),
-            portOption, ipcPortOption, tailscalePortOption, bootFileOption);
+        runCommand.SetHandler(async (string bootFile) =>
+            await ExecuteStart(bootFile, logger), bootFileOption);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -49,7 +40,7 @@ public static class ServerCommandLine
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(int port, int? ipcPort, int? tailscalePort, string bootFile, ITP3Logger logger)
+    private static async Task ExecuteStart(string bootFile, ITP3Logger logger)
     {
         logger.LogInformation("Starting server.");
 
@@ -71,21 +62,19 @@ public static class ServerCommandLine
         if (boot.IsEnabled("filesystem")) services.Add(new FileSystemService(boot.ConfigDirectory));
         if (boot.IsEnabled("remotes")) services.Add(new RemotesService(logger));
         if (boot.IsEnabled("llm")) services.Add(new LLMService());
-        if (boot.IsEnabled("attached")) services.Add(new AttachedService(port, logger));
+        if (boot.IsEnabled("attached")) services.Add(new AttachedService(TP3Consts.DefaultServerPort, logger));
         if (boot.IsEnabled("pgp")) services.Add(new PgpService(boot.ConfigDirectory));
 
         if (boot.IsEnabled("ipc"))
         {
-            var selectedPort = ipcPort ?? TP3Consts.DefaultIPCPort;
-            services.Add(new IpcService(selectedPort, logger));
-            logger.LogInformation("IPC service added on port {IpcPort}.", selectedPort);
+            services.Add(new IpcService(logger));
+            logger.LogInformation("IPC service added.");
         }
 
         if (boot.IsEnabled("tailscale"))
         {
-            var selectedPort = tailscalePort ?? TP3Consts.DefaultServerPort;
-            services.Add(new TailScaleService(logger, selectedPort));
-            logger.LogInformation("Tailscale service added on port {TailscalePort}.", selectedPort);
+            services.Add(new TailScaleService(logger));
+            logger.LogInformation("Tailscale service added.");
         }
 
         var ah = new TP3.Agent.Logic.Agent.Agent(logger,

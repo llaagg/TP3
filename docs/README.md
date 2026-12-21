@@ -181,8 +181,11 @@ due to a Windows dependency compilation failure.
 ## Tailscale transport
 
 The standalone server enables Tailscale by default on port 5000. Comment out
-`service tailscale` in its generated `boot.tp3` to disable it, or use
-`run --tailscale-port <port>` to change the port. It listens for TP3 connections on an embedded
+`service tailscale` in its generated `boot.tp3` to disable it. Set `port` in
+`config/tail-scale-service/settings.conf` and restart to change the port. Enable
+IPC in `boot.tp3` and set its port in `config/ipc-service/settings.conf`
+(default 5001). Configuration is generated beside the server executable.
+It listens for TP3 connections on an embedded
 Tailscale node named `tp3-<machine-name>` (lowercase). Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
 the current user's local application data directory in `lyrascale/<node-name>`; protect this directory.
@@ -190,7 +193,7 @@ On a machine connected to the same tailnet, use the CLI with the server's tailne
 MagicDNS name and the selected port:
 
 ```sh
-dotnet run --project src/TP3.Server -- run --tailscale-port 5000
+dotnet run --project src/TP3.Server -- run
 dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 list
 dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 read /path/to/file
 dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 run /path/to/command
@@ -202,10 +205,14 @@ disabled by default for new server configurations: set
 `localhost=true` in `/config/tail-scale-service/settings.conf` and restart to enable a listener on
 `127.0.0.1` at the Tailscale port. Local connections are not Tailscale-authenticated.
 New boot files disable `service attached`; existing files are not changed, so disable
-it separately if enabled to avoid a port conflict. `--ipc-port` and `-i` remain aliases
-for `--port`. Tailnet access is subject to the tailnet's access policies.
+it separately if enabled to avoid a port conflict. Tailnet access is subject to the tailnet's access policies.
 The global `--host`, `--port` and `--wait-for-server` options can appear before
-or after the CLI command. Use `--` to pass option-like arguments to a `run` node.
+or after the CLI command; `--ipc-port` and `-i` are aliases for its `--port`.
+Use `--` to pass option-like arguments to a `run` node.
+
+In VS Code, launch `Server & GUI GTK` to connect the GTK client to
+`tp3-flamingo:5000`. Change the GUI target's host and port to match the server
+when necessary. If the GUI starts before Tailscale is ready, use its Connect button.
 
 ## SQLite database service
 

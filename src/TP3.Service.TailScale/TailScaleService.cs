@@ -7,19 +7,17 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
 {
     private ITP3Logger logger;
     private TailscaleTransport? transport;
-    private int port;
     private BaseDirectoryNode control;
 
     public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
         new Dictionary<string, string>
         {
-            ["settings.conf"] = $"# Enable unauthenticated localhost traffic (restart to apply).{Environment.NewLine}localhost=false{Environment.NewLine}"
+            ["settings.conf"] = $"# Restart to apply changes. Localhost traffic is unauthenticated.{Environment.NewLine}port=5000{Environment.NewLine}localhost=false{Environment.NewLine}"
         };
 
-    public TailScaleService(ITP3Logger logger, int port)
+    public TailScaleService(ITP3Logger logger)
     {
         this.logger = logger;
-        this.port = port;
 
         this.Meta(MetaField.Description, "TailScale service");
         this.Meta(MetaField.UTFSymbol, "🌀");
@@ -46,10 +44,12 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
         await this.EnsureDefaultsAsync(me);
         var configuration = me.Configuration
             ?? throw new InvalidOperationException("Tailscale configuration is unavailable.");
-        var settings = await configuration.ReadTextAsync(Name, "settings.conf");
-        var localhost = ParseLocalhostSetting(settings);
+        var settings = ServiceSettings.Parse(await configuration.ReadTextAsync(Name, "settings.conf"), "port", "localhost");
+        if (!settings.TryGetValue("localhost", out var localhostText) || !bool.TryParse(localhostText, out var localhost))
+            throw new InvalidDataException("Tailscale configuration requires a valid localhost setting.");
+        var port = ServiceSettings.Port(settings, 5000);
 
-        var newTransport = new TailscaleTransport(this.logger, this.port, localhost);
+        var newTransport = new TailscaleTransport(this.logger, port, localhost);
         try
         {
             await me.AddTransport(newTransport);
@@ -60,26 +60,6 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             newTransport.Dispose();
             throw;
         }
-    }
-
-    private static bool ParseLocalhostSetting(string settings)
-    {
-        bool? localhost = null;
-        using var reader = new StringReader(settings);
-        var lineNumber = 0;
-        while (reader.ReadLine() is { } line)
-        {
-            lineNumber++;
-            var text = line.Trim();
-            if (text.Length == 0 || text.StartsWith('#'))
-                continue;
-            var parts = text.Split('=', 2, StringSplitOptions.TrimEntries);
-            if (parts.Length != 2 || !parts[0].Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                !bool.TryParse(parts[1], out var value) || localhost.HasValue)
-                throw new InvalidDataException($"Invalid Tailscale configuration line {lineNumber}: {line}");
-            localhost = value;
-        }
-        return localhost ?? throw new InvalidDataException("Tailscale configuration requires a localhost setting.");
     }
 
     public async Task Start()
