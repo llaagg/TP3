@@ -8,6 +8,7 @@ using TP3.Service.IPC;
 using TP3.Service.LLM;
 using TP3.Service.Remote;
 using TP3.Service.TailScale;
+using TP3.Service.Pgp;
 
 namespace TP3.CLI;
 
@@ -57,7 +58,7 @@ public static class ServerCommandLine
         var boot = BootServices.Load(bootFile,
         [
             ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
-            ("attached", false), ("ipc", false), ("tailscale", true)
+            ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true)
         ]);
         Boot.Run(boot.InitFile, logger, bindSelf: false);
         var services = new Tp3ServiceProvider([]);
@@ -71,6 +72,7 @@ public static class ServerCommandLine
         if (boot.IsEnabled("remotes")) services.Add(new RemotesService(logger));
         if (boot.IsEnabled("llm")) services.Add(new LLMService());
         if (boot.IsEnabled("attached")) services.Add(new AttachedService(port, logger));
+        if (boot.IsEnabled("pgp")) services.Add(new PgpService(boot.ConfigDirectory));
 
         if (boot.IsEnabled("ipc"))
         {

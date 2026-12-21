@@ -111,6 +111,21 @@ When filesystem is disabled, defaults can still be created on disk, but `/config
 is not available through TP3. The configuration abstraction also supports reading
 service configuration directly from disk when filesystem is disabled.
 
+The `pgp` service is enabled by default in newly generated boot files. To enable
+it in an existing boot file, add `service pgp` and restart. Write a PGP user ID
+to `/services/pgp/control/init` and read the response
+to create an identity once; repeating the command does not replace it.
+`/services/pgp/state/status` reports initialization and `state/public-key`
+exposes the armored public key. The encrypted private key and its generated
+passphrase are stored together with the public key in `config/pgp/identity.json`.
+On Unix the identity file is created owner-readable and owner-writable only;
+on Windows it inherits the directory ACL. The passphrase is stored alongside
+the key, so it does not protect against access to this file. In particular,
+the filesystem service exposes the config directory to TP3 clients: only enable
+this service where access to the config directory is trusted. The signing
+interface does not establish trust in public keys, and signed TP3 messages
+are not yet supported.
+
 The standalone server enables Tailscale by default on port 5000; use
 `--tailscale-port` to change it or comment out `service tailscale` to disable it.
 To enable IPC, uncomment `service ipc`; its default port is 5001 and

@@ -12,7 +12,7 @@ public static class MauiProgram
 		{
 			("filesystem", true), ("database", true), ("llm", true), ("remotes", true),
 			("attached", true), ("webdav", true), ("ipc", false), ("personal-system", true),
-			("init-service", true)
+			("init-service", true), ("pgp", true)
 		};
 #if ANDROID
 		available.Add(("mobile", true));
@@ -38,6 +38,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<Tp3ServiceProvider>();
         builder.Services.AddSingleton<IServerManager, ServerManager>();
 		if (boot.IsEnabled("filesystem")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.FileSystem.FileSystemService(boot.ConfigDirectory));
+		if (boot.IsEnabled("pgp")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Pgp.PgpService(boot.ConfigDirectory));
 		if (boot.IsEnabled("database")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
 			Path.Combine(FileSystem.AppDataDirectory, "databases")));
 		if (boot.IsEnabled("llm")) builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
