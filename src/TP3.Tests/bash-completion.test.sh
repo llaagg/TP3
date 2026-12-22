@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/../../bin/tp3-completion.bash"
+
+compopt() { :; }
+tp3()
+{
+    local expected=${expected_args:?}
+    [[ "$*" == "$expected" ]] || {
+        printf 'Unexpected CLI arguments: %s\n' "$*" >&2
+        return 1
+    }
+    printf '%s\n' services 'some folder' config
+}
+
+check()
+{
+    local expected=$1
+    shift
+    COMP_WORDS=("$@")
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    _tp3_complete
+    [[ ${COMPREPLY[*]} == "$expected" ]] || {
+        printf 'Expected <%s>, got <%s>\n' "$expected" "${COMPREPLY[*]}" >&2
+        exit 1
+    }
+}
+
+check 'list ls' tp3 l
+check '--host --help' tp3 --h
+check 'set' tp3 profile s
+check 'completion completestion' tp3 comp
+check --type tp3 completion --ty
+check bash tp3 completion --type b
+expected_args='--wait-for-server 1 list --enable-emoted false /'
+check /services tp3 ls /ser
+check 'some folder' tp3 read 'some '
+expected_args='--host example --profile phone --port 5001 --wait-for-server 1 list --enable-emoted false /services/'
+check /services/config tp3 --host example ls --profile phone --port = 5001 /services/c
+expected_args='--host=example --profile phone --port=5001 --wait-for-server 1 list --enable-emoted false /services/'
+check /services/config tp3 --host=example ls --profile phone --port=5001 --enable-emoted false /services/c
+check '' tp3 run /services/command argument
+check '' tp3 --host example ls --port ''
+
+tp3() { printf 'connection failed\n' >&2; return 1; }
+COMP_WORDS=(tp3 ls /)
+COMP_CWORD=2
+if _tp3_complete; then
+    printf 'Expected completion to report the failed listing\n' >&2
+    exit 1
+fi
+
+printf 'Bash completion tests passed.\n'

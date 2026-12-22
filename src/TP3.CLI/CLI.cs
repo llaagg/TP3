@@ -38,6 +38,7 @@ public static partial class CLI
             runCommand,  // run command
             ShellCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, logLevel), // terminal
             ProfileCommand(profiles, hostOption, ipcPortOption),
+            CompletionCommand(),
         };
         rootCommand.AddGlobalOption(ipcPortOption);
         rootCommand.AddGlobalOption(hostOption);
@@ -50,6 +51,22 @@ public static partial class CLI
         });
 
         return rootCommand.InvokeAsync(args);
+    }
+
+    private static Command CompletionCommand()
+    {
+        var type = new Option<string>("--type", "Shell type") { IsRequired = true };
+        type.FromAmong("bash");
+        var command = new Command("completion", "Print a shell completion script") { type };
+        command.AddAlias("completestion");
+        command.SetHandler(() =>
+        {
+            using var stream = typeof(CLI).Assembly.GetManifestResourceStream("TP3.CLI.BashCompletion")
+                ?? throw new InvalidOperationException("The Bash completion script is missing.");
+            using var reader = new StreamReader(stream);
+            Console.Write(reader.ReadToEnd());
+        });
+        return command;
     }
 
     private static Command ShellCommand(

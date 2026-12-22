@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TP3.Tests" />
+    <EmbeddedResource Include="..\..\bin\tp3-completion.bash" LogicalName="TP3.CLI.BashCompletion" />
   </ItemGroup>
 
   <ItemGroup>

@@ -63,6 +63,25 @@ Android, browse the phone's tree from a Linux computer:
 dotnet run --project src/TP3.CLI -- list --host PHONE_TAILSCALE_NAME_OR_IP --port 5000
 ```
 
+### Bash completion
+
+With `TP3.CLI` on your `PATH`, run this in Bash (or add it to `~/.bashrc`):
+
+```bash
+if tp3_completion="$(TP3.CLI completion --type bash)"; then
+    source /dev/stdin <<< "$tp3_completion"
+else
+    printf '%s\n' 'TP3.CLI completion unavailable; update the CLI.' >&2
+fi
+unset tp3_completion
+```
+
+`TP3.CLI completestion --type bash` also works. Tab completes CLI commands
+and options, and TP3 paths for `ls`, `list`, `read`, and `run`. Path completion
+queries the selected server using the supplied host, port, and profile, with a
+one-second connection timeout. Directory entries containing newlines cannot be
+completed. Add `/` after a completed directory to continue browsing.
+
 The MAUI and server TCP listener accepts connections only from loopback or
 Tailscale address ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`); other
 network sources are rejected. This source-address filter is not authentication

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using FakeItEasy;
@@ -12,6 +13,47 @@ namespace TP3.Tests;
 
 public class CliProfileTests
 {
+    [Theory]
+    [InlineData("completion")]
+    [InlineData("completestion")]
+    public async Task CompletionCommandPrintsBashScript(string command)
+    {
+        var (exitCode, output, error) = await RunCliProcess(command, "--type", "bash");
+        Assert.Equal(0, exitCode);
+        Assert.Empty(error);
+        Assert.Contains("_tp3_complete()", output);
+        Assert.Contains("complete -F _tp3_complete tp3 TP3.CLI", output);
+    }
+
+    [Theory]
+    [InlineData(null, "--type")]
+    [InlineData("zsh", "zsh")]
+    public async Task CompletionCommandRejectsMissingOrUnsupportedType(string? type, string expectedError)
+    {
+        var args = type is null ? new[] { "completion" } : new[] { "completion", "--type", type };
+        var (exitCode, output, error) = await RunCliProcess(args);
+        Assert.NotEqual(0, exitCode);
+        Assert.DoesNotContain("_tp3_complete()", output);
+        Assert.Contains(expectedError, error);
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunCliProcess(params string[] args)
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add(typeof(TP3.CLI.CLI).Assembly.Location);
+        foreach (var arg in args)
+            start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Failed to start TP3 CLI.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, await output, await error);
+    }
+
     [Fact]
     public async Task ProfileCommandsPersistAndValidateSelection()
     {

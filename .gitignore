@@ -4,6 +4,7 @@ bin/
 /bin/*
 !/bin/publish-android.sh
 !/bin/publish.sh
+!/bin/tp3-completion.bash
 publish/
 .env
 *.keystore
