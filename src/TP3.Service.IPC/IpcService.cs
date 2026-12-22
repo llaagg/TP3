@@ -53,7 +53,11 @@ public class IpcService : BaseDirectoryNode, IService, IServiceConfigDefaults
     public async Task Stop()
     {
         this.logger?.LogInformation("Stopping IPC service...");
-        this.transport?.Stop();
+        if (this.transport is not null)
+        {
+            this.transport.Stop();
+            await this.transport.WaitForStopAsync();
+        }
     }
 
     public void Dispose()

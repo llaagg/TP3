@@ -189,6 +189,8 @@ It listens for TP3 connections on an embedded
 Tailscale node named `tp3-<machine-name>` (lowercase). Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
 the current user's local application data directory in `lyrascale/<node-name>`; protect this directory.
+Listener startup runs in the background; check the logs for Tailscale readiness
+or startup errors. Stop the standalone server with Ctrl+C or SIGTERM.
 On a machine connected to the same tailnet, use the CLI with the server's tailnet address or
 MagicDNS name and the selected port:
 
@@ -235,6 +237,16 @@ profile the CLI uses its original localhost defaults.
 In VS Code, launch `Server & GUI GTK` to connect the GTK client to
 `tp3-flamingo:5000`. Change the GUI target's host and port to match the server
 when necessary. If the GUI starts before Tailscale is ready, use its Connect button.
+
+## Local WebDAV access
+
+The standalone server enables WebDAV at `http://localhost:19080/` by default
+in newly generated boot files. To enable it in an existing `boot.tp3`, add
+`service webdav` and restart the server; comment out that line to disable it.
+On Linux, open `dav://localhost:19080/` in a WebDAV-capable file manager.
+The listener is local-only and unauthenticated, so other local users and
+processes can access the tree. It supports browsing, reading, and writing
+existing nodes, but not creating or deleting files or directories.
 
 ## SQLite database service
 

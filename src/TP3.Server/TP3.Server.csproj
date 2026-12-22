@@ -16,6 +16,7 @@
     <ProjectReference Include="..\TP3.Services.LLM\TP3.Services.LLM.csproj" />
     <ProjectReference Include="..\TP3.Service.TailScale\TP3.Service.TailScale.csproj" />
     <ProjectReference Include="..\TP3.Service.Pgp\TP3.Service.Pgp.csproj" />
+    <ProjectReference Include="..\TP3.Service.WebDav\TP3.Service.WebDav.csproj" />
     </ItemGroup>
 
   <ItemGroup>

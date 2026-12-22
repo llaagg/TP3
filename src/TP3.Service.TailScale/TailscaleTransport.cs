@@ -15,6 +15,7 @@ internal class TailscaleTransport : INetworkTransport
     private readonly CancellationTokenSource cancellation = new();
     private ITP3Transport? transport;
     private int started;
+    private Task? runTask;
 
     public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false)
     {
@@ -33,7 +34,7 @@ internal class TailscaleTransport : INetworkTransport
         return Task.CompletedTask;
     }
 
-    public async Task Start()
+    public Task Start()
     {
         if (transport == null)
         {
@@ -45,22 +46,35 @@ internal class TailscaleTransport : INetworkTransport
             throw new InvalidOperationException("Tailscale transport has already been started.");
         }
 
-        var tailscaleTask = RunTailscaleAsync(cancellation.Token);
-        if (!localhost)
-        {
-            await tailscaleTask;
-            return;
-        }
+        runTask = Task.Run(RunAsync);
+        return Task.CompletedTask;
+    }
 
-        var localTask = RunLocalAsync(cancellation.Token);
+    private async Task RunAsync()
+    {
         try
         {
-            await await Task.WhenAny(tailscaleTask, localTask);
+            var tailscaleTask = RunTailscaleAsync(cancellation.Token);
+            if (!localhost)
+            {
+                await tailscaleTask;
+                return;
+            }
+
+            var localTask = RunLocalAsync(cancellation.Token);
+            try
+            {
+                await await Task.WhenAny(tailscaleTask, localTask);
+            }
+            finally
+            {
+                cancellation.Cancel();
+                await Task.WhenAll(tailscaleTask, localTask);
+            }
         }
-        finally
+        catch (Exception ex)
         {
-            cancellation.Cancel();
-            await Task.WhenAll(tailscaleTask, localTask);
+            logger.LogError(ex, "Tailscale transport failed.");
         }
     }
 
@@ -76,7 +90,7 @@ internal class TailscaleTransport : INetworkTransport
             await using var server = new TailscaleServer(new TailscaleServerOptions
             {
                 Hostname = tailscaleHostname,
-                Log = message => logger.LogInformation("Tailscale: {Message}", message)
+                Log = message => logger.LogDebug("Tailscale: {Message}", message)
             });
             await server.UpAsync(token).ConfigureAwait(false);
             using var listener = server.Listen(port);
@@ -200,6 +214,8 @@ internal class TailscaleTransport : INetworkTransport
     {
         cancellation.Cancel();
     }
+
+    internal Task WaitForStopAsync() => runTask ?? Task.CompletedTask;
 
     public void Dispose()
     {

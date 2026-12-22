@@ -52,7 +52,11 @@ public class AttachedService: BaseDirectoryNode, IService
 
     public async Task Stop()
     {
-        this.transport?.Stop();
+        if (this.transport is not null)
+        {
+            this.transport.Stop();
+            await this.transport.WaitForStopAsync();
+        }
     }
 }
 

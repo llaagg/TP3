@@ -73,7 +73,7 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
         if(this.transport != null)
         {
             this.transport.Stop();
+            await this.transport.WaitForStopAsync();
         }
-        await Task.CompletedTask;
     }
 }

@@ -15,6 +15,7 @@ public class TcpServerTransport : INetworkTransport
     private ITP3Transport transport = null!;
     private bool disposed;
     private bool initialized;
+    private Task? acceptLoopTask;
 
     public TcpServerTransport(int port, ITP3Logger? logger = null)
     {
@@ -41,26 +42,23 @@ public class TcpServerTransport : INetworkTransport
         writeLock.Dispose();
     }
 
-    public async Task Start()
+    public Task Start()
     {
         if (!initialized)
         {
             throw new InvalidOperationException("Transport is not initialized. Call Init() before Start().");
         }
+        if (acceptLoopTask is not null || cancellationTokenSource.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("Transport has already been started or stopped.");
+        }
 
-        try
-        {
-            listener.Start();
-            logger?.LogInformation(
-                "TCP server listener started on {Endpoint}; allowing loopback and Tailscale clients.",
-                listener.LocalEndpoint);
-            await AcceptLoopAsync(cancellationTokenSource.Token).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            logger?.LogError(ex, "Failed to start TCP server listener.");
-            Console.WriteLine($"Failed to start TCP server listener: {ex.Message}");
-        }
+        listener.Start();
+        logger?.LogInformation(
+            "TCP server listener started on {Endpoint}; allowing loopback and Tailscale clients.",
+            listener.LocalEndpoint);
+        acceptLoopTask = AcceptLoopAsync(cancellationTokenSource.Token);
+        return Task.CompletedTask;
     }
 
     public void Stop()
@@ -69,6 +67,8 @@ public class TcpServerTransport : INetworkTransport
         listener.Stop();
         logger?.LogInformation("TCP server listener stopped.");
     }
+
+    internal Task WaitForStopAsync() => acceptLoopTask ?? Task.CompletedTask;
 
     private async Task AcceptLoopAsync(CancellationToken cancellationToken)
     {

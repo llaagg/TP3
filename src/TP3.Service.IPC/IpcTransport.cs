@@ -16,6 +16,7 @@ public class IpcTransport : INetworkTransport
     private readonly ITP3Logger? logger;
     private bool disposed;
     private bool Initialized;
+    private Task? acceptLoopTask;
 
     public IpcTransport(int port, ITP3Logger? logger = null)
     {
@@ -43,24 +44,21 @@ public class IpcTransport : INetworkTransport
     }
 
 
-    public async Task Start()
+    public Task Start()
     {
         if(this.Initialized == false)
         {
             throw new InvalidOperationException("Transport is not initialized. Call Init() before Start().");
         }
+        if (acceptLoopTask is not null || cancellationTokenSource.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("Transport has already been started or stopped.");
+        }
 
-        try
-        {
-            listener.Start();
-            logger?.LogInformation("IPC listener started on port {Port}", listener.LocalEndpoint);
-            await AcceptLoopAsync(cancellationTokenSource.Token);
-        }
-        catch (Exception ex)
-        {
-            logger?.LogError(ex, "Failed to start IPC listener.");
-            Console.WriteLine($"Failed to start IPC listener: {ex.Message}");
-        }
+        listener.Start();
+        logger?.LogInformation("IPC listener started on port {Port}", listener.LocalEndpoint);
+        acceptLoopTask = AcceptLoopAsync(cancellationTokenSource.Token);
+        return Task.CompletedTask;
     }
 
     public void Stop()
@@ -69,6 +67,8 @@ public class IpcTransport : INetworkTransport
         listener.Stop();
         logger?.LogInformation("IPC listener stopped.");
     }
+
+    internal Task WaitForStopAsync() => acceptLoopTask ?? Task.CompletedTask;
 
     private async Task AcceptLoopAsync(CancellationToken cancellationToken)
     {

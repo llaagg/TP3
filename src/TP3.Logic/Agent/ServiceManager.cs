@@ -54,10 +54,12 @@ internal class ServiceManager
             {
                 this.logger?.LogError(ex, "Error occurred while starting services.");
             }
+            throw;
         }
         catch (Exception ex)
         {
             this.logger?.LogError(ex, "Error occurred while starting services.");
+            throw;
         }
         
     }

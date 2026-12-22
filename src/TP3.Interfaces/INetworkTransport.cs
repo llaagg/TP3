@@ -11,6 +11,7 @@ namespace TP3.Interfaces;
 /// </summary>
 public interface INetworkTransport : IDisposable
 {
+    /// <summary>Starts the transport without waiting for its lifetime to end.</summary>
     Task Start();
     void Stop();
     Task Send(INetworkPipe session, TP3Message message);

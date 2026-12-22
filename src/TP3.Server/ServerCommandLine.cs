@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using TP3.Agent.Logic.Host;
 using TP3.Agent.Logic.Transport;
@@ -9,6 +10,7 @@ using TP3.Service.LLM;
 using TP3.Service.Remote;
 using TP3.Service.TailScale;
 using TP3.Service.Pgp;
+using TP3.Service.WebDav;
 
 namespace TP3.CLI;
 
@@ -49,7 +51,8 @@ public static class ServerCommandLine
         var boot = BootServices.Load(bootFile,
         [
             ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
-            ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true)
+            ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true),
+            ("webdav", true)
         ]);
         Boot.Run(boot.InitFile, logger, bindSelf: false);
         var services = new Tp3ServiceProvider([]);
@@ -64,6 +67,7 @@ public static class ServerCommandLine
         if (boot.IsEnabled("llm")) services.Add(new LLMService());
         if (boot.IsEnabled("attached")) services.Add(new AttachedService(TP3Consts.DefaultServerPort, logger));
         if (boot.IsEnabled("pgp")) services.Add(new PgpService(boot.ConfigDirectory));
+        if (boot.IsEnabled("webdav")) services.Add(new WebDavService(autoMountWindows: false));
 
         if (boot.IsEnabled("ipc"))
         {
@@ -77,7 +81,7 @@ public static class ServerCommandLine
             logger.LogInformation("Tailscale service added.");
         }
 
-        var ah = new TP3.Agent.Logic.Agent.Agent(logger,
+        using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
                     services.Services.ToArray(), new FileSystemServiceConfiguration(boot.ConfigDirectory)
         );
 
@@ -91,9 +95,31 @@ public static class ServerCommandLine
             await initService.RunInit(Console.Out);
         }
 
-        logger.LogInformation("Starting agent host...");
-        await ah.Start();
-
-        logger.LogInformation("Agent service started. Press Ctrl+C to exit.");
+        var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            shutdown.TrySetResult();
+        };
+        Console.CancelKeyPress += onCancel;
+        using var sigterm = !OperatingSystem.IsWindows()
+            ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+            {
+                context.Cancel = true;
+                shutdown.TrySetResult();
+            })
+            : null;
+        try
+        {
+            logger.LogInformation("Starting agent host...");
+            await ah.Start();
+            logger.LogInformation("Agent services started; listeners may still be connecting. Press Ctrl+C to exit.");
+            await shutdown.Task;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+            await ah.Stop();
+        }
     }
 }
