@@ -262,7 +262,23 @@ when necessary. If the GUI starts before Tailscale is ready, use its Connect but
 The standalone server enables WebDAV at `http://localhost:19080/` by default
 in newly generated boot files. To enable it in an existing `boot.tp3`, add
 `service webdav` and restart the server; comment out that line to disable it.
-On Linux, open `dav://localhost:19080/` in a WebDAV-capable file manager.
+WebDAV creates `config/webdav/settings.conf` on first start:
+
+```ini
+automount=true
+linux-mount-path=~/tp3
+windows-drive=T:
+```
+
+The same `automount` setting controls both platforms. On Linux, install `rclone`
+and FUSE; the server mounts the tree at `~/tp3` as the current user, without
+sudo. The mount directory must be empty and not already mounted. On Windows,
+the WebClient service must be available and the configured drive letter free.
+The server unmounts its own mount on normal shutdown. Changes to settings
+require a restart. Set `automount=false` to serve WebDAV without mounting;
+mount failures prevent startup and are reported in the server logs.
+
+On Linux, Dolphin can also open `webdav://localhost:19080/` directly.
 The listener is local-only and unauthenticated, so other local users and
 processes can access the tree. It supports browsing, reading, and writing
 existing nodes, but not creating or deleting files or directories.

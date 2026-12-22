@@ -48,10 +48,8 @@ public static class MauiProgram
 			port: TP3Consts.DefaultServerPort,
 			logger: _.GetRequiredService<ITP3Logger>()
 		));
-		if (boot.IsEnabled("webdav")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.WebDav.WebDavService(
-			prefix: "http://localhost:19080/",
-			autoMountWindows: true,
-			driveLetter: "T:"));
+		if (boot.IsEnabled("webdav")) builder.Services.AddSingleton<IService>(provider => new TP3.Service.WebDav.WebDavService(
+			logger: provider.GetRequiredService<ITP3Logger>()));
 		if (boot.IsEnabled("ipc")) builder.Services.AddSingleton<IService>(serviceProvider =>
 			{
 				return new TP3.Service.IPC.IpcService(

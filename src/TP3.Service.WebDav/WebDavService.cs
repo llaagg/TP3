@@ -8,7 +8,7 @@ using TP3.Protocol.Base;
 
 namespace TP3.Service.WebDav;
 
-public class WebDavService : BaseDirectoryNode, IService
+public class WebDavService : BaseDirectoryNode, IService, IServiceConfigDefaults
 {
     private const string DefaultPrefix = "http://localhost:19080/";
     private const string AllowedMethods = "OPTIONS, PROPFIND, GET, HEAD, PUT";
@@ -17,44 +17,58 @@ public class WebDavService : BaseDirectoryNode, IService
     private Task? acceptLoopTask;
     private INode? root;
     private readonly string prefix;
-    private readonly bool autoMountWindows;
-    private readonly string driveLetter;
+    private readonly ITP3Logger? logger;
+    private bool autoMount;
+    private string driveLetter = "T:";
+    private string linuxMountPath = "~/tp3";
     private bool mountedByService;
+    private LinuxWebDavMount? linuxMount;
 
-    public WebDavService(string? prefix = null, bool autoMountWindows = true, string driveLetter = "T:") : base("webdav")
+    public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
+        new Dictionary<string, string>
+        {
+            ["settings.conf"] = $"# Restart to apply changes.{Environment.NewLine}automount=true{Environment.NewLine}linux-mount-path=~/tp3{Environment.NewLine}windows-drive=T:{Environment.NewLine}"
+        };
+
+    public WebDavService(string? prefix = null, ITP3Logger? logger = null) : base("webdav")
     {
         this.prefix = NormalizePrefix(prefix ?? DefaultPrefix);
-        this.autoMountWindows = autoMountWindows;
-        this.driveLetter = NormalizeDriveLetter(driveLetter);
+        this.logger = logger;
     }
 
     public void Dispose()
     {
-        this.cts?.Cancel();
-        if (this.listener.IsListening)
+        try
         {
-            this.listener.Stop();
+            this.Stop().GetAwaiter().GetResult();
         }
-
-        this.TryUnmountWindowsDrive();
-
-        this.listener.Close();
-        this.cts?.Dispose();
+        finally
+        {
+            this.listener.Close();
+            this.cts?.Dispose();
+        }
     }
 
-    public Task Init(IAgent me)
+    public async Task Init(IAgent me)
     {
+        await this.EnsureDefaultsAsync(me);
+        var configuration = me.Configuration
+            ?? throw new InvalidOperationException("WebDAV configuration is unavailable.");
+        var settings = ServiceSettings.Parse(await configuration.ReadTextAsync(Name, "settings.conf"),
+            "automount", "linux-mount-path", "windows-drive");
+        if (!settings.TryGetValue("automount", out var enabled) || !bool.TryParse(enabled, out this.autoMount))
+            throw new InvalidDataException("WebDAV configuration requires a valid automount setting.");
+        this.linuxMountPath = settings.GetValueOrDefault("linux-mount-path", "~/tp3");
+        this.driveLetter = NormalizeDriveLetter(settings.GetValueOrDefault("windows-drive", "T:"));
         this.root = me.GetTrunk();
 
         if (!this.listener.Prefixes.Contains(this.prefix, StringComparer.OrdinalIgnoreCase))
         {
             this.listener.Prefixes.Add(this.prefix);
         }
-
-        return Task.CompletedTask;
     }
 
-    public Task Start()
+    public async Task Start()
     {
         if (this.root is null)
         {
@@ -63,15 +77,28 @@ public class WebDavService : BaseDirectoryNode, IService
 
         if (this.listener.IsListening)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         this.cts = new CancellationTokenSource();
         this.listener.Start();
         this.acceptLoopTask = Task.Run(() => this.AcceptLoop(this.cts.Token));
 
-        this.TryMountWindowsDrive();
-        return Task.CompletedTask;
+        try
+        {
+            if (this.autoMount && OperatingSystem.IsWindows())
+                this.MountWindowsDrive();
+            else if (this.autoMount && OperatingSystem.IsLinux())
+            {
+                this.linuxMount = new LinuxWebDavMount(this.prefix, this.linuxMountPath, this.logger);
+                await this.linuxMount.StartAsync().ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            await this.Stop().ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async Task Stop()
@@ -81,28 +108,27 @@ public class WebDavService : BaseDirectoryNode, IService
             return;
         }
 
-        this.cts?.Cancel();
-        this.listener.Stop();
-
-        if (this.acceptLoopTask is not null)
+        try
         {
-            await this.acceptLoopTask.ConfigureAwait(false);
+            if (this.linuxMount is not null)
+                await this.linuxMount.StopAsync().ConfigureAwait(false);
+            this.UnmountWindowsDrive();
         }
-
-        this.acceptLoopTask = null;
-        this.cts?.Dispose();
-        this.cts = null;
-
-        this.TryUnmountWindowsDrive();
+        finally
+        {
+            this.linuxMount = null;
+            this.cts?.Cancel();
+            this.listener.Stop();
+            if (this.acceptLoopTask is not null)
+                await this.acceptLoopTask.ConfigureAwait(false);
+            this.acceptLoopTask = null;
+            this.cts?.Dispose();
+            this.cts = null;
+        }
     }
 
-    private void TryMountWindowsDrive()
+    private void MountWindowsDrive()
     {
-        if (!OperatingSystem.IsWindows() || !this.autoMountWindows)
-        {
-            return;
-        }
-
         if (this.mountedByService)
         {
             return;
@@ -110,29 +136,25 @@ public class WebDavService : BaseDirectoryNode, IService
 
         if (!TryBuildWindowsUncPath(this.prefix, out var uncPath))
         {
-            return;
+            throw new InvalidOperationException("Cannot construct a Windows WebDAV path from the listener prefix.");
         }
-
-        // Best-effort reset of previous mapping.
-        _ = RunProcess("net", $"use {this.driveLetter} /delete /y");
 
         var exitCode = RunProcess("net", $"use {this.driveLetter} \"{uncPath}\" /persistent:no");
-        this.mountedByService = exitCode == 0;
+        if (exitCode != 0)
+            throw new InvalidOperationException($"Failed to mount WebDAV drive {this.driveLetter}: net use exited with code {exitCode}.");
+        this.mountedByService = true;
     }
 
-    private void TryUnmountWindowsDrive()
+    private void UnmountWindowsDrive()
     {
-        if (!OperatingSystem.IsWindows() || !this.autoMountWindows)
-        {
-            return;
-        }
-
         if (!this.mountedByService)
         {
             return;
         }
 
-        _ = RunProcess("net", $"use {this.driveLetter} /delete /y");
+        var exitCode = RunProcess("net", $"use {this.driveLetter} /delete /y");
+        if (exitCode != 0)
+            throw new InvalidOperationException($"Failed to unmount WebDAV drive {this.driveLetter}: net use exited with code {exitCode}.");
         this.mountedByService = false;
     }
 
@@ -143,8 +165,6 @@ public class WebDavService : BaseDirectoryNode, IService
         {
             FileName = fileName,
             Arguments = args,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
@@ -206,7 +226,7 @@ public class WebDavService : BaseDirectoryNode, IService
             return char.ToUpperInvariant(trimmed[0]) + ":";
         }
 
-        return "T:";
+        throw new InvalidDataException("WebDAV windows-drive must be a drive letter such as T:.");
     }
 
     private async Task AcceptLoop(CancellationToken cancellationToken)

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using TP3.Agent.Logic.Host;
@@ -27,8 +28,18 @@ public static class ServerCommandLine
         {
             bootFileOption
         };
-        runCommand.SetHandler(async (string bootFile) =>
-            await ExecuteStart(bootFile, logger), bootFileOption);
+        runCommand.SetHandler(async (InvocationContext context) =>
+        {
+            try
+            {
+                await ExecuteStart(context.ParseResult.GetValueForOption(bootFileOption)!, logger);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Server failed.");
+                context.ExitCode = 1;
+            }
+        });
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
@@ -69,7 +80,7 @@ public static class ServerCommandLine
         if (boot.IsEnabled("llm")) services.Add(new LLMService());
         if (boot.IsEnabled("attached")) services.Add(new AttachedService(TP3Consts.DefaultServerPort, logger));
         if (boot.IsEnabled("pgp")) services.Add(new PgpService(boot.ConfigDirectory));
-        if (boot.IsEnabled("webdav")) services.Add(new WebDavService(autoMountWindows: false));
+        if (boot.IsEnabled("webdav")) services.Add(new WebDavService(logger: logger));
 
         if (boot.IsEnabled("ipc"))
         {
