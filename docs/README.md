@@ -65,22 +65,31 @@ dotnet run --project src/TP3.CLI -- list --host PHONE_TAILSCALE_NAME_OR_IP --por
 
 ### Bash completion
 
-With `TP3.CLI` on your `PATH`, run this in Bash (or add it to `~/.bashrc`):
+The CLI executable is named `tp3` (`tp3.exe` on Windows). Add its directory to
+your `PATH` to run it by name. For example, after publishing from the repository
+root on Linux x64:
 
 ```bash
-if tp3_completion="$(TP3.CLI completion --type bash)"; then
+export PATH="$PWD/publish/cli-linux-x64:$PATH"
+```
+
+With `tp3` on your `PATH`, run this in Bash (or add it to `~/.bashrc`):
+
+```bash
+if tp3_completion="$(tp3 completion --type bash)"; then
     source /dev/stdin <<< "$tp3_completion"
 else
-    printf '%s\n' 'TP3.CLI completion unavailable; update the CLI.' >&2
+    printf '%s\n' 'tp3 completion unavailable; update the CLI.' >&2
 fi
 unset tp3_completion
 ```
 
-`TP3.CLI completestion --type bash` also works. Tab completes CLI commands
+`tp3 completestion --type bash` also works. Tab completes CLI commands
 and options, and TP3 paths for `ls`, `list`, `read`, and `run`. Path completion
 queries the selected server using the supplied host, port, and profile, with a
-one-second connection timeout. Directory entries containing newlines cannot be
-completed. Add `/` after a completed directory to continue browsing.
+one-second connection timeout. Paths containing spaces or colons can be
+completed. Directory entries containing newlines cannot be completed. Add `/`
+after a completed directory to continue browsing.
 
 The MAUI and server TCP listener accepts connections only from loopback or
 Tailscale address ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`); other
@@ -236,12 +245,12 @@ Use `--` to pass option-like arguments to a `run` node.
 Save and select named server connections:
 
 ```sh
-TP3.CLI profile set phone --host phone-tailnet-name --port 5000
-TP3.CLI profile use phone
-TP3.CLI list
-TP3.CLI --profile phone read /path/to/file
-TP3.CLI profile list
-TP3.CLI profile remove phone
+tp3 profile set phone --host phone-tailnet-name --port 5000
+tp3 profile use phone
+tp3 list
+tp3 --profile phone read /path/to/file
+tp3 profile list
+tp3 profile remove phone
 ```
 
 Profiles are stored in `tp3-cli-profiles.json` beside the CLI executable; that

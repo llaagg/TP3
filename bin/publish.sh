@@ -49,4 +49,12 @@ for ARCH in "${ARCHS[@]}"; do
         -p:PublishTrimmed=true \
         --self-contained true \
         -o "$OUTPUT/cli-$ARCH"
+
+    cli_executable="$OUTPUT/cli-$ARCH/tp3"
+    [[ $ARCH == win-* ]] && cli_executable+=.exe
+    if [[ ! -f "$cli_executable" ]]; then
+        echo "Published CLI not found: $cli_executable" >&2
+        exit 1
+    fi
+    echo "Published CLI: $cli_executable"
 done

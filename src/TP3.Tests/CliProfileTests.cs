@@ -22,7 +22,8 @@ public class CliProfileTests
         Assert.Equal(0, exitCode);
         Assert.Empty(error);
         Assert.Contains("_tp3_complete()", output);
-        Assert.Contains("complete -F _tp3_complete tp3 TP3.CLI", output);
+        Assert.Contains("complete -F _tp3_complete tp3", output);
+        Assert.DoesNotContain("complete -F _tp3_complete tp3 TP3.CLI", output);
     }
 
     [Theory]
