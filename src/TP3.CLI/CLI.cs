@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using Microsoft.Extensions.Logging;
 
 namespace TP3.CLI;
@@ -6,9 +7,14 @@ namespace TP3.CLI;
 public static partial class CLI
 {
     public static Task<int> RunAsync(string[] args)
+        => RunAsync(args, Path.Combine(AppContext.BaseDirectory, "tp3-cli-profiles.json"));
+
+    internal static Task<int> RunAsync(string[] args, string profilePath)
     {
+        var profiles = new ProfileStore(profilePath);
         var ipcPortOption = new Option<int>(new[] { "--ipc-port", "-i", "--port", "-p" }, () => 5000, "TP3 server port to connect to");
         var hostOption = new Option<string>("--host", () => "127.0.0.1", "TP3 server address or Tailscale MagicDNS name");
+        var profileOption = new Option<string?>("--profile", "Use a named connection profile for this invocation");
         var bePatientAndWaitForServer = new Option<int>(new[] { "--wait-for-server", "-w" }, () => 60, "Connection timeout in seconds (0 disables the timeout)");
         var path = new Argument<string?>("path", () => null, "Path to walk in the IPC server, segments separated by /");
         var singlePath = new Argument<string>("path", "Absolute or relative TP3 path");
@@ -19,21 +25,23 @@ public static partial class CLI
         var argsArgument = new Argument<string[]>("args", "Arguments to pass to the command being executed");
         var commndFile = new Argument<string>("command-file", "File containing the command to execute in the webdav mounted folder");
 
-        var listCommand = ListCommand(ipcPortOption, hostOption, bePatientAndWaitForServer, path, enableEmoted, logLevel);
+        var listCommand = ListCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, path, enableEmoted, logLevel);
         listCommand.AddAlias("ls");
 
-        var readCommand = ReadCommand(ipcPortOption, hostOption, bePatientAndWaitForServer, singlePath, logLevel);
-        var runCommand = RunCommand(ipcPortOption, hostOption, bePatientAndWaitForServer, commandPath, commandArgs, logLevel);
+        var readCommand = ReadCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, singlePath, logLevel);
+        var runCommand = RunCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, commandPath, commandArgs, logLevel);
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
             listCommand, // walk and open on dir
             readCommand, // read 
             runCommand,  // run command
-            ShellCommand(ipcPortOption, hostOption, bePatientAndWaitForServer, logLevel), // terminal
+            ShellCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, logLevel), // terminal
+            ProfileCommand(profiles, hostOption, ipcPortOption),
         };
         rootCommand.AddGlobalOption(ipcPortOption);
         rootCommand.AddGlobalOption(hostOption);
+        rootCommand.AddGlobalOption(profileOption);
         rootCommand.AddGlobalOption(bePatientAndWaitForServer);
 
         rootCommand.SetHandler(() =>
@@ -47,6 +55,8 @@ public static partial class CLI
     private static Command ShellCommand(
         Option<int> ipcPortOption, 
         Option<string> hostOption,
+        Option<string?> profileOption,
+        ProfileStore profiles,
         Option<int> bePatientAndWaitForServer, 
         Option<LogLevel> logLevel)
     {
@@ -55,13 +65,19 @@ public static partial class CLI
             logLevel
         };
 
-        termCommand.SetHandler(ExecuteShell, ipcPortOption, hostOption, bePatientAndWaitForServer, logLevel);
+        termCommand.SetHandler(async (InvocationContext context) =>
+        {
+            var (host, port) = ResolveConnection(context, profiles, profileOption, hostOption, ipcPortOption);
+            await ExecuteShell(port, host, context.ParseResult.GetValueForOption(bePatientAndWaitForServer), context.ParseResult.GetValueForOption(logLevel));
+        });
 
         return termCommand;
     }
 
     private static Command ListCommand(Option<int> ipcPortOption, 
         Option<string> hostOption,
+        Option<string?> profileOption,
+        ProfileStore profiles,
         Option<int> bePatientAndWaitForServer, 
         Argument<string?> path, 
         Option<bool> enableEmoted, 
@@ -73,7 +89,28 @@ public static partial class CLI
             enableEmoted,
             path,
         };
-        listCommand.SetHandler(ExecuteList, ipcPortOption, hostOption, bePatientAndWaitForServer, enableEmoted, logLevel, path);
+        listCommand.SetHandler(async (InvocationContext context) =>
+        {
+            var (host, port) = ResolveConnection(context, profiles, profileOption, hostOption, ipcPortOption);
+            await ExecuteList(port, host, context.ParseResult.GetValueForOption(bePatientAndWaitForServer),
+                context.ParseResult.GetValueForOption(enableEmoted), context.ParseResult.GetValueForOption(logLevel),
+                context.ParseResult.GetValueForArgument(path));
+        });
         return listCommand;
+    }
+
+    private static (string Host, int Port) ResolveConnection(
+        InvocationContext context, ProfileStore profiles, Option<string?> profileOption,
+        Option<string> hostOption, Option<int> portOption)
+    {
+        var result = context.ParseResult;
+        var profile = profiles.Resolve(result.GetValueForOption(profileOption));
+        var host = result.FindResultFor(hostOption) is { IsImplicit: false }
+            ? result.GetValueForOption(hostOption)!
+            : profile?.Host ?? result.GetValueForOption(hostOption)!;
+        var port = result.FindResultFor(portOption) is { IsImplicit: false }
+            ? result.GetValueForOption(portOption)
+            : profile?.Port ?? result.GetValueForOption(portOption);
+        return (host, port);
     }
 }

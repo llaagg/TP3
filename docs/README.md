@@ -210,6 +210,28 @@ The global `--host`, `--port` and `--wait-for-server` options can appear before
 or after the CLI command; `--ipc-port` and `-i` are aliases for its `--port`.
 Use `--` to pass option-like arguments to a `run` node.
 
+### CLI connection profiles
+
+Save and select named server connections:
+
+```sh
+TP3.CLI profile set phone --host phone-tailnet-name --port 5000
+TP3.CLI profile use phone
+TP3.CLI list
+TP3.CLI --profile phone read /path/to/file
+TP3.CLI profile list
+TP3.CLI profile remove phone
+```
+
+Profiles are stored in `tp3-cli-profiles.json` beside the CLI executable; that
+directory must be writable. With `dotnet run`, it is the CLI build output
+directory. `profile set` creates or replaces a profile; omitted host and port
+use `127.0.0.1` and `5000`. Names are case-sensitive. `profile use` persists the
+current selection; removing it clears the selection. `--profile` selects a
+profile for one invocation without changing the current one. Explicit `--host`
+and `--port` override the corresponding profile values. With no selected
+profile the CLI uses its original localhost defaults.
+
 In VS Code, launch `Server & GUI GTK` to connect the GTK client to
 `tp3-flamingo:5000`. Change the GUI target's host and port to match the server
 when necessary. If the GUI starts before Tailscale is ready, use its Connect button.

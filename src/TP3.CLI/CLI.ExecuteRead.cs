@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using TP3.Interfaces;
@@ -12,6 +13,8 @@ public static partial class CLI
     private static Command ReadCommand(
         Option<int> ipcPortOption,
         Option<string> hostOption,
+        Option<string?> profileOption,
+        ProfileStore profiles,
         Option<int> bePatientAndWaitForServer,
         Argument<string> singlePath,
         Option<LogLevel> logLevel)
@@ -22,7 +25,12 @@ public static partial class CLI
             singlePath
         };
 
-        readCommand.SetHandler(ExecuteRead, ipcPortOption, hostOption, bePatientAndWaitForServer, singlePath, logLevel);
+        readCommand.SetHandler(async (InvocationContext context) =>
+        {
+            var (host, port) = ResolveConnection(context, profiles, profileOption, hostOption, ipcPortOption);
+            await ExecuteRead(port, host, context.ParseResult.GetValueForOption(bePatientAndWaitForServer),
+                context.ParseResult.GetValueForArgument(singlePath), context.ParseResult.GetValueForOption(logLevel));
+        });
         return readCommand;
     }
 
