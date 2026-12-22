@@ -84,7 +84,7 @@ fi
 unset tp3_completion
 ```
 
-`tp3 completestion --type bash` also works. Tab completes CLI commands
+`tp3 completion --type bash` also works. Tab completes CLI commands
 and options, and TP3 paths for `ls`, `list`, `read`, and `run`. Path completion
 queries the selected server using the supplied host, port, and profile, with a
 one-second connection timeout. Paths containing spaces or colons can be
@@ -283,6 +283,8 @@ The same `automount` setting controls both platforms. On Linux, install `rclone`
 and FUSE; the server mounts the tree at `~/tp3` as the current user, without
 sudo. The mount directory must be empty and not already mounted. On Windows,
 the WebClient service must be available and the configured drive letter free.
+On Linux, a disconnected rclone WebDAV mount owned by the current user at the
+configured path is unmounted before startup; live and unrelated mounts are left alone.
 The server unmounts its own mount on normal shutdown. Changes to settings
 require a restart. Set `automount=false` to serve WebDAV without mounting;
 mount failures prevent startup and are reported in the server logs.

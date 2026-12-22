@@ -15,7 +15,6 @@ public class CliProfileTests
 {
     [Theory]
     [InlineData("completion")]
-    [InlineData("completestion")]
     public async Task CompletionCommandPrintsBashScript(string command)
     {
         var (exitCode, output, error) = await RunCliProcess(command, "--type", "bash");

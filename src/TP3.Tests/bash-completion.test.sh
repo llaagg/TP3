@@ -31,7 +31,7 @@ check()
 check 'list ls' tp3 l
 check '--host --help' tp3 --h
 check 'set' tp3 profile s
-check 'completion completestion' tp3 comp
+check 'completion' tp3 comp
 check --type tp3 completion --ty
 check bash tp3 completion --type b
 expected_args='--wait-for-server 1 list --enable-emoted false /'

@@ -95,9 +95,9 @@ _tp3_complete()
         candidates=(--host --profile --port --ipc-port -i -p --wait-for-server -w --help -h '-?')
         [[ -z $command ]] && candidates+=(--version)
         [[ $command == list || $command == ls ]] && candidates+=(--enable-emoted -e)
-        [[ $command == completion || $command == completestion ]] && candidates+=(--type)
+        [[ $command == completion ]] && candidates+=(--type)
     elif [[ -z $command ]]; then
-        candidates=(list ls read run shell profile completion completestion)
+        candidates=(list ls read run shell profile completion)
     elif [[ $command == profile && -z $subcommand ]]; then
         candidates=(set use list remove)
     elif [[ ( $command == list || $command == ls || $command == read || $command == run ) && $positional == 0 ]]; then

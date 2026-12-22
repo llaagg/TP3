@@ -58,7 +58,6 @@ public static partial class CLI
         var type = new Option<string>("--type", "Shell type") { IsRequired = true };
         type.FromAmong("bash");
         var command = new Command("completion", "Print a shell completion script") { type };
-        command.AddAlias("completestion");
         command.SetHandler(() =>
         {
             using var stream = typeof(CLI).Assembly.GetManifestResourceStream("TP3.CLI.BashCompletion")

@@ -6,6 +6,7 @@ namespace TP3.Service.WebDav;
 
 internal sealed class LinuxWebDavMount
 {
+    private const int NotConnected = 107; // Linux ENOTCONN
     private readonly string prefix;
     private readonly string mountPath;
     private readonly ITP3Logger? logger;
@@ -30,6 +31,7 @@ internal sealed class LinuxWebDavMount
 
     public async Task StartAsync()
     {
+        await RemoveDisconnectedMountAsync().ConfigureAwait(false);
         Directory.CreateDirectory(mountPath);
         if (IsMounted() || Directory.EnumerateFileSystemEntries(mountPath).Any())
             throw new IOException($"WebDAV mount path is already mounted or not empty: {mountPath}");
@@ -62,6 +64,53 @@ internal sealed class LinuxWebDavMount
             await Task.Delay(100).ConfigureAwait(false);
         }
         logger?.LogInformation("WebDAV mounted at {MountPath}.", mountPath);
+    }
+
+    private async Task RemoveDisconnectedMountAsync()
+    {
+        var mounts = GetMounts();
+        if (mounts.Length == 0)
+            return;
+
+        if (mounts.Length != 1 || !IsRcloneWebDavMount(mounts[0]) ||
+            Access(mountPath, 0) == 0 || Marshal.GetLastPInvokeError() != NotConnected)
+            throw new IOException($"WebDAV mount path is already mounted: {mountPath}");
+
+        if (!GetMounts().SequenceEqual(mounts))
+            throw new IOException($"WebDAV mount changed while checking {mountPath}.");
+
+        var start = new ProcessStartInfo("fusermount3")
+        {
+            UseShellExecute = false,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add("-u");
+        start.ArgumentList.Add("--");
+        start.ArgumentList.Add(mountPath);
+
+        Process? unmount;
+        try
+        {
+            unmount = Process.Start(start);
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 2)
+        {
+            start.FileName = "fusermount";
+            unmount = Process.Start(start);
+        }
+
+        using (unmount ?? throw new InvalidOperationException("Failed to start fusermount."))
+        {
+            var errorTask = unmount.StandardError.ReadToEndAsync();
+            await unmount.WaitForExitAsync().ConfigureAwait(false);
+            var error = await errorTask.ConfigureAwait(false);
+            if (unmount.ExitCode != 0)
+                throw new IOException($"Failed to unmount disconnected WebDAV mount at {mountPath}: {error.Trim()}");
+        }
+
+        if (IsMounted())
+            throw new IOException($"WebDAV mount remains mounted at {mountPath}.");
+        logger?.LogInformation("Removed disconnected WebDAV mount at {MountPath}.", mountPath);
     }
 
     public async Task StopAsync()
@@ -115,7 +164,12 @@ internal sealed class LinuxWebDavMount
 
     private bool IsMounted()
     {
-        return File.ReadLines("/proc/self/mountinfo").Any(line =>
+        return GetMounts().Length != 0;
+    }
+
+    private string[] GetMounts()
+    {
+        return File.ReadLines("/proc/self/mountinfo").Where(line =>
         {
             var parts = line.Split(' ');
             return parts.Length > 4 && parts[4]
@@ -123,8 +177,29 @@ internal sealed class LinuxWebDavMount
                 .Replace(@"\011", "\t", StringComparison.Ordinal)
                 .Replace(@"\012", "\n", StringComparison.Ordinal)
                 .Replace(@"\134", @"\", StringComparison.Ordinal) == mountPath;
-        });
+        }).ToArray();
     }
+
+    private static bool IsRcloneWebDavMount(string line)
+    {
+        var separator = line.IndexOf(" - ", StringComparison.Ordinal);
+        if (separator < 0)
+            return false;
+        var fields = line[(separator + 3)..].Split(' ');
+        if (fields.Length < 3 || fields[0] != "fuse.rclone")
+            return false;
+        var source = fields[1];
+        var isWebDav = source == ":webdav:" ||
+            (source.StartsWith(":webdav{", StringComparison.Ordinal) &&
+             source.EndsWith("}:", StringComparison.Ordinal));
+        return isWebDav && fields[2].Split(',').Contains($"user_id={GetEffectiveUserId()}");
+    }
+
+    [DllImport("libc", EntryPoint = "access", SetLastError = true)]
+    private static extern int Access(string path, int mode);
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint GetEffectiveUserId();
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int Kill(int pid, int signal);
