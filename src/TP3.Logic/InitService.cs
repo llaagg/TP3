@@ -56,7 +56,7 @@ public class InitService : BaseDirectoryNode, IService
             var separator = text.IndexOfAny([' ', '\t']);
             var commandPath = separator < 0 ? text : text[..separator];
             var arguments = separator < 0 ? "" : text[(separator + 1)..].TrimStart();
-            var segments = TP3Path.Split(commandPath == "bind" ? "/name-spaces/control/bind" : commandPath);
+            var segments = TP3Path.Split(commandPath == "bind" ? "/services/name-spaces/control/bind" : commandPath);
             if (segments.Length == 0)
                 throw new InvalidOperationException($"Init script line {lineNumber}: command path is empty.");
             var node = currentAgent.GetTrunk();

@@ -36,22 +36,29 @@ internal sealed class RemoteTcpClient : IDisposable
         }
 
         logger?.LogInformation("Connecting to remote server {Host}:{Port}...", Host, Port);
-        await tcpClient.ConnectAsync(Host, Port).ConfigureAwait(false);
-        stream = tcpClient.GetStream();
-        connected = true;
-
-        await AttachAsync().ConfigureAwait(false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await tcpClient.ConnectAsync(Host, Port, timeout.Token).ConfigureAwait(false);
+            stream = tcpClient.GetStream();
+            connected = true;
+            await AttachAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Connecting and attaching to {Host}:{Port} timed out after 10 seconds.");
+        }
     }
 
     public string RootTag => rootTag;
 
-    public async Task AttachAsync()
+    private async Task AttachAsync(CancellationToken cancellationToken)
     {
         var response = await SendAndWaitOneAsync(new TP3Message
         {
             Tag = rootTag,
             AttachRequest = new TP3AttachRequest()
-        }).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
         if (response.PayloadCase == TP3Message.PayloadOneofCase.Error)
             throw new InvalidOperationException(response.Error.Message);
         if (response.PayloadCase != TP3Message.PayloadOneofCase.AttachResponse)
@@ -155,19 +162,19 @@ internal sealed class RemoteTcpClient : IDisposable
         return $"remote-{Guid.NewGuid():N}"[..16];
     }
 
-    private async Task<TP3Message> SendAndWaitOneAsync(TP3Message request)
+    private async Task<TP3Message> SendAndWaitOneAsync(TP3Message request, CancellationToken cancellationToken = default)
     {
         EnsureConnected();
 
-        await sendLock.WaitAsync().ConfigureAwait(false);
+        await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var packet = TP3Serializer.SerializeBytes(request);
-            await stream!.WriteAsync(packet.AsMemory(0, packet.Length)).ConfigureAwait(false);
+            await stream!.WriteAsync(packet.AsMemory(0, packet.Length), cancellationToken).ConfigureAwait(false);
 
             while (true)
             {
-                var response = await TP3Serializer.ReadMessageAsync(stream!, CancellationToken.None).ConfigureAwait(false);
+                var response = await TP3Serializer.ReadMessageAsync(stream!, cancellationToken).ConfigureAwait(false);
                 if (response.Tag == request.Tag || response.Tag == request.WalkRequest?.NewTag)
                 {
                     return response;

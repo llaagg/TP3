@@ -4,6 +4,7 @@ using System.Text;
 using FakeItEasy;
 using TP3.Agent.Logic.Protocol;
 using TP3.Interfaces;
+using TP3.Logic.Templates;
 using TP3.Messages;
 using TP3.Protocol;
 using TP3.Protocol.Base;
@@ -218,7 +219,7 @@ public class InitServiceTests
         var path = Boot.Run(configuration.BootPath);
         Assert.Equal(Path.GetFullPath(configuration.BootPath), path);
         var init = new InitService(path);
-        using var agent = new Tp3Agent(services: [init, new FileSystemService()]);
+        using var agent = new Tp3Agent(services: [init, new FileSystemService(), new NameSpacesService()]);
         await Assert.ThrowsAsync<InvalidOperationException>(() => init.RunInit(TextWriter.Null));
         await agent.Init();
 
@@ -292,7 +293,7 @@ public class InitServiceTests
         Assert.Equal(6, script.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
 
         var init = new InitService(path);
-        using var agent = new Tp3Agent(services: [init, new FileSystemService()]);
+        using var agent = new Tp3Agent(services: [init, new FileSystemService(), new NameSpacesService()]);
         await agent.Init();
         await init.RunInit(TextWriter.Null);
         Assert.Equal(script, await ReadFile(agent.GetTrunk(), "config", "init"));
@@ -304,7 +305,7 @@ public class InitServiceTests
         using var configuration = new TestConfiguration();
         var init = new InitService(Boot.Run(configuration.BootPath));
         var example = new ExampleService();
-        using var agent = new Tp3Agent(services: [init, example]);
+        using var agent = new Tp3Agent(services: [init, example, new NameSpacesService()]);
         await agent.Init();
         await File.WriteAllTextAsync(configuration.BootPath, "# startup\n/services/example/control/record hello world\n");
         using var output = new StringWriter();
@@ -355,9 +356,9 @@ public class InitServiceTests
         var second = Path.Combine(configuration.Root, "second file");
         await File.WriteAllTextAsync(first, "one");
         await File.WriteAllTextAsync(second, "two");
-        using var agent = new Tp3Agent(services: [new FileSystemService()]);
+        var bind = new NameSpacesService();
+        using var agent = new Tp3Agent(services: [new FileSystemService(), bind]);
         await agent.Init();
-        var bind = agent.NameSpaces;
         var firstPath = FileSystemService.ToServicePath(first);
         var secondPath = FileSystemService.ToServicePath(second);
         var directoryPath = FileSystemService.ToServicePath(configuration.Root);
@@ -409,6 +410,31 @@ public class InitServiceTests
             Assert.Equal(new[] { "continued" }, example.Inputs);
             remotes.Dispose();
             await server;
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task RemoteAttachTimesOutWhenServerDoesNotRespond()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var remotes = new RemotesService(A.Fake<ITP3Logger>());
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var attach = remotes.AttachTcpRemote("127.0.0.1", port);
+            using var client = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            var result = await attach.WaitAsync(TimeSpan.FromSeconds(15));
+
+            Assert.False(result.Success);
+            Assert.Contains("timed out after 10 seconds", result.Message);
+            Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(15));
+            Assert.Empty(remotes.State.Children!);
         }
         finally
         {

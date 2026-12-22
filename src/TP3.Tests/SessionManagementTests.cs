@@ -3,6 +3,7 @@ using FakeItEasy;
 using TP3.Agent.Logic.Agent;
 using TP3.Agent.Logic.Transport;
 using TP3.Interfaces;
+using TP3.Logic.Templates;
 using TP3.Messages;
 using TP3.Tests.Integration;
 
@@ -20,12 +21,12 @@ public class SessionManagementTests
         {
             response = message;
             return Task.CompletedTask;
-        });
+        }, [new NameSpacesService()]);
         using (agent)
         {
             var shared = (Trunk)agent.GetTrunk();
             shared.Bind("/services/service1/state", "/default");
-            shared.Bind("/name-spaces/control/bind", "/bind-alias");
+            shared.Bind("/services/name-spaces/control/bind", "/bind-alias");
             var transport = first.TP3Transport;
             var second = A.Fake<INetworkPipe>();
             A.CallTo(() => second.AgentID).Returns("second");
@@ -41,6 +42,16 @@ public class SessionManagementTests
             Assert.NotSame(firstRoot, secondRoot);
             Assert.Contains(firstRoot.Children!, node => node.Name == "default");
             Assert.Contains(secondRoot.Children!, node => node.Name == "default");
+            Assert.DoesNotContain(firstRoot.Children!, node => node.Name == "name-spaces");
+
+            await agent.Handle(first, FlowTest.WalkMessage("root", "service-bind", "services", "name-spaces", "control", "bind"));
+            Assert.Equal(4, response!.WalkResponse.Infos.Count);
+            await agent.Handle(first, FlowTest.OpenMessage("service-bind"));
+            await agent.Handle(first, FlowTest.WriteMessage("service-bind", "/default /direct-private"));
+            await agent.Handle(first, FlowTest.ReadMessage("service-bind", 0, 4096));
+            Assert.Equal(TP3Message.PayloadOneofCase.ReadResponse, response!.PayloadCase);
+            Assert.Contains(firstRoot.Children!, node => node.Name == "direct-private");
+            Assert.DoesNotContain(secondRoot.Children!, node => node.Name == "direct-private");
 
             await agent.Handle(first, FlowTest.WalkMessage("root", "bind", "bind-alias"));
             Assert.Equal(TP3Message.PayloadOneofCase.WalkResponse, response!.PayloadCase);
@@ -61,6 +72,7 @@ public class SessionManagementTests
             var reconnected = transport.GetNode(first, "new-root");
             Assert.Contains(reconnected.Children!, node => node.Name == "default");
             Assert.DoesNotContain(reconnected.Children!, node => node.Name == "private");
+            Assert.DoesNotContain(reconnected.Children!, node => node.Name == "direct-private");
             transport.CloseConnection(first);
             transport.CloseConnection(second);
         }

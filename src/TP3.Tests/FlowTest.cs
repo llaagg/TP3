@@ -165,7 +165,7 @@ namespace TP3.Tests.Integration
             Assert.NotEmpty(data);
         }
 
-        public static async Task<(INetworkPipe fakeNetworkPipe, Agent.Logic.Agent.Agent sut)> InitilizeTP3(List<INode> nodes, Func<TP3Message, Task>? onMessageSent = null)
+        public static async Task<(INetworkPipe fakeNetworkPipe, Agent.Logic.Agent.Agent sut)> InitilizeTP3(List<INode> nodes, Func<TP3Message, Task>? onMessageSent = null, IService[]? extraServices = null)
         {
             var fakeservice = A.Fake<IService>();
             A.CallTo(() => fakeservice.Id).Returns("svc1");
@@ -196,7 +196,7 @@ namespace TP3.Tests.Integration
 
 
             var sut = new TP3.Agent.Logic.Agent.Agent(A.Fake<ITP3Logger>(),
-                new List<IService> { fakeservice }.ToArray());
+                new[] { fakeservice }.Concat(extraServices ?? []).ToArray());
 
 
             await sut.Init();

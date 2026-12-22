@@ -7,12 +7,12 @@ namespace TP3.Agent.Logic.Agent;
 internal sealed class SessionNamespace : INode
 {
     private readonly Trunk root;
-    private readonly NameSpaces.BindCommand bind;
+    private readonly NameSpacesService.BindCommand bind;
 
     public SessionNamespace(INode trunk)
     {
         root = new Trunk(trunk);
-        bind = new NameSpaces.BindCommand(() => root);
+        bind = new NameSpacesService.BindCommand(() => root);
     }
 
     public string Id => root.Id;
@@ -34,7 +34,7 @@ internal sealed class SessionNamespace : INode
         public ulong Length => node.Length;
         public IEnumerable<INode>? Children => owner.Wrap(node.Children);
         public Task<ITP3DataStream?> Get() =>
-            Trunk.Unwrap(node) is NameSpaces.BindCommand ? owner.bind.Get() : node.Get();
+            Trunk.Unwrap(node) is NameSpacesService.BindCommand ? owner.bind.Get() : node.Get();
         public IMeta? GetMeta() => node.GetMeta();
     }
 }

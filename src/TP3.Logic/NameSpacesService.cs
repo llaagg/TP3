@@ -6,13 +6,15 @@ using TP3.Protocol.Crud;
 
 namespace TP3.Logic.Templates;
 
-internal class NameSpaces : BaseDirectoryNode, IService
+public class NameSpacesService : BaseDirectoryNode, IService
 {
-    public NameSpaces(IAgent agent) : base()
+    private IAgent? agent;
+
+    public NameSpacesService() : base("name-spaces")
     {
         this.Meta(MetaField.Description, "Manage namespace bindings.");
         var control = new BaseDirectoryNode("control");
-        control.AddChild(new BindCommand(() => agent.GetTrunk() as Trunk
+        control.AddChild(new BindCommand(() => agent?.GetTrunk() as Trunk
                 ?? throw new InvalidOperationException("The agent does not support namespace bindings."))
             .Meta(MetaField.Description,
                 "Bind an existing TP3 file or directory to another absolute path in the session namespace " +
@@ -27,7 +29,11 @@ internal class NameSpaces : BaseDirectoryNode, IService
         AddChild(new Templates());
     }
 
-    public Task Init(IAgent me) => Task.CompletedTask;
+    public Task Init(IAgent me)
+    {
+        agent = me;
+        return Task.CompletedTask;
+    }
     public Task Start() => Task.CompletedTask;
     public Task Stop() => Task.CompletedTask;
     public void Dispose() { }

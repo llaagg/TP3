@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using TP3.Agent.Logic.Host;
 using TP3.Agent.Logic.Transport;
+using TP3.Logic.Templates;
 using TP3.Service.Attached;
 using TP3.Service.FileSystem;
 using TP3.Service.IPC;
@@ -52,10 +53,11 @@ public static class ServerCommandLine
         [
             ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
             ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true),
-            ("webdav", true)
+            ("webdav", true), ("name-spaces", true)
         ]);
         Boot.Run(boot.InitFile, logger, bindSelf: false);
         var services = new Tp3ServiceProvider([]);
+        if (boot.IsEnabled("name-spaces")) services.Add(new NameSpacesService());
         InitService? initService = null;
         if (boot.IsEnabled("init-service"))
         {

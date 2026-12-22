@@ -150,9 +150,13 @@ script. The standalone server does not register the database service.
 Use `/services/init-service/control/meta-get` with `Description control init`
 to inspect command documentation; `Arguments` and `SampleOutput` are also available.
 
+Namespace management is a service at `/services/name-spaces`. It is enabled in
+new boot files; add `service name-spaces` to existing boot files to enable it.
+The former `/name-spaces` path is no longer provided.
+
 The init file is UTF-8. Each nonempty line is a TP3 command path followed by
 optional whitespace and its text input; lines starting with `#` are comments.
-`bind` is a shorthand for `/name-spaces/control/bind`. For example:
+`bind` is a shorthand for `/services/name-spaces/control/bind`. For example:
 
 ```text
 bind /services/filesystem/state /fs
@@ -194,8 +198,9 @@ To attach a remote server at startup, add for example:
 
 The connection appears under `/services/remotes/state/<host>:<port>/root`.
 The attach command reports connection failures as `NOK` and init continues;
-there is currently no automatic retry or guaranteed connection/handshake timeout,
-so an unresponsive remote can delay startup. Replaying init attaches again.
+connection and handshake share a 10-second timeout. There is no automatic retry,
+and subsequent commands that depend on a failed attachment can still stop init.
+Replaying init attaches again.
 
 Anyone able to access the filesystem service can modify host files writable by the
 server process, and anyone able to write config or invoke init can cause TP3

@@ -1,7 +1,6 @@
 ﻿using TP3.Agent.Logic.Host;
 using TP3.Agent.Logic.Transport;
 using TP3.Interfaces;
-using TP3.Logic.Templates;
 using TP3.Messages;
 
 namespace TP3.Agent.Logic.Agent;
@@ -30,8 +29,7 @@ public class Agent : IAgent
         this.ServiceManager = new ServiceManager(this, services ?? Array.Empty<IService>(), logger);
         this.Services = new List<IService>(services ?? Array.Empty<IService>());
         this.MessageHandler = new MessageHandler(this, this.router, logger);
-        this.NameSpaces = new NameSpaces(this);
-        this.trunk = new Trunk(this.ServiceManager.GetServices(), this.NameSpaces);
+        this.trunk = new Trunk(this.ServiceManager.GetServices());
     }
 
     public List<IService> Services { get; private set; }
@@ -39,8 +37,6 @@ public class Agent : IAgent
     public IServiceConfiguration? Configuration { get; }
 
     public ITp3FileClient Files { get; }
-
-    public INode NameSpaces { get; private set; }
 
     public async Task Init()
     {

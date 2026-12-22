@@ -8,15 +8,13 @@ namespace TP3.Agent.Logic.Agent;
 public partial class Trunk : INode
 {
     private readonly IList<IService>? services;
-    private readonly INode? nameSpaces;
     private readonly INode? sourceRoot;
     private readonly Binding root = new();
     private readonly object sync = new();
 
-    public Trunk(IList<IService> services, INode nameSpaces)
+    public Trunk(IList<IService> services)
     {
         this.services = services;
-        this.nameSpaces = nameSpaces;
     }
 
     internal Trunk(INode sourceRoot)
@@ -38,7 +36,7 @@ public partial class Trunk : INode
             return sourceRoot.Children;
 
         var serviceDirectory = new BaseDirectoryNode("services", "services", services!.Cast<INode>().ToList());
-        return [serviceDirectory, nameSpaces!];
+        return [serviceDirectory];
     }
 
     public void Bind(string source, string destination)
