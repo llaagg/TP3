@@ -7,6 +7,26 @@ namespace TP3.Tests;
 public class MobileServiceTests
 {
     [Fact]
+    public async Task MobilePermissionStatusReportsMissingPermissionsAndRefreshes()
+    {
+        var permissions = new MobilePermissions(false, true, null);
+        using var service = new MobileService((_, _) => Task.CompletedTask, getPermissions: () => permissions);
+        var state = service.Children!.Single(node => node.Name == "state");
+
+        var status = await ReadFile(state, "permissions");
+        Assert.Contains("SMS: not granted", status);
+        Assert.Contains("Phone state: granted", status);
+        Assert.Contains("Phone numbers: not required", status);
+        Assert.Contains("system settings", status);
+
+        permissions = new MobilePermissions(true, false, false);
+        status = await ReadFile(state, "permissions");
+        Assert.Contains("SMS: granted", status);
+        Assert.Contains("Phone state: not granted", status);
+        Assert.Contains("Phone numbers: not granted", status);
+    }
+
+    [Fact]
     public async Task SimCardsStateUsesSmsSlotNumbersAndRefreshes()
     {
         var cards = new List<SimCard>

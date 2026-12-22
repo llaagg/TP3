@@ -223,6 +223,12 @@ slot returns an error. This command additionally requires phone-state permission
 which Android may prompt for in the app. The original `send-sms` command continues
 to use Android's default SMS subscription without requesting that permission.
 
+Read `/services/mobile/state/permissions` to check SMS, phone-state and
+phone-number permissions without triggering a permission prompt. SMS permission
+is required to send; phone-state permission is additionally required to select
+a SIM. Phone-number permission is only needed to read SIM numbers. Grant missing
+permissions in the Android app or its system settings.
+
 `/services/mobile/state/sim-cards` lists active SIMs by the same 1-based logical
 slot numbers. Each slot contains read-only `number`, `network` (currently
 registered operator), and `alias` (Android's subscription display name) files.

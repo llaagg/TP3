@@ -59,7 +59,8 @@ public static class MauiProgram
 		if (boot.IsEnabled("personal-system")) builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
 #if ANDROID
 		if (boot.IsEnabled("mobile")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(
-			AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, AndroidSmsSender.GetSimCards, AndroidSmsSender.AuthorizeSimCards));
+			AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, AndroidSmsSender.GetSimCards, AndroidSmsSender.AuthorizeSimCards,
+			AndroidSmsSender.GetPermissions));
 #endif
 		if (boot.IsEnabled("init-service")) builder.Services.AddSingleton<IService>(_ => new InitService(boot.InitFile, !boot.IsEnabled("filesystem")));
 

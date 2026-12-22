@@ -41,6 +41,11 @@ internal static class AndroidSmsSender
             await EnsurePermission<ReadPhoneNumbersPermission>("phone numbers");
     }
 
+    public static MobilePermissions GetPermissions() => new(
+        HasPermission(Android.Manifest.Permission.SendSms),
+        HasPermission(Android.Manifest.Permission.ReadPhoneState),
+        OperatingSystem.IsAndroidVersionAtLeast(26) ? HasPermission(Android.Manifest.Permission.ReadPhoneNumbers) : null);
+
     public static SimCardsState GetSimCards()
     {
         if (!HasPermission(Android.Manifest.Permission.ReadPhoneState))

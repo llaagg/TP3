@@ -7,11 +7,13 @@ namespace TP3.Service.Mobile;
 
 public sealed record SimCard(int Slot, string? Network, string? Alias, Func<string> ReadNumber);
 public sealed record SimCardsState(bool PermissionGranted, IReadOnlyList<SimCard> Cards);
+public sealed record MobilePermissions(bool Sms, bool PhoneState, bool? PhoneNumbers);
 
 public sealed class MobileService : BaseDirectoryNode, IService
 {
     public MobileService(Func<string, string, Task> sendSms, Func<int, string, string, Task>? sendSmsOnSim = null,
-        Func<SimCardsState>? getSimCards = null, Func<Task>? authorizeSimCards = null) : base("mobile")
+        Func<SimCardsState>? getSimCards = null, Func<Task>? authorizeSimCards = null,
+        Func<MobilePermissions>? getPermissions = null) : base("mobile")
     {
         ArgumentNullException.ThrowIfNull(sendSms);
         this.Meta(MetaField.Description, "Send SMS messages from the mobile device.");
@@ -28,14 +30,19 @@ public sealed class MobileService : BaseDirectoryNode, IService
                 .Meta(MetaField.Arguments, "1 +1234567890 Hello world")
                 .Meta(MetaField.SampleOutput, "SMS submitted to Android; delivery is not confirmed."));
         }
-        if (getSimCards is not null && authorizeSimCards is not null)
+        if ((getSimCards is not null && authorizeSimCards is not null) || getPermissions is not null)
         {
-            control.AddChild(new AuthorizeSimCards(authorizeSimCards)
-                .Meta(MetaField.Description, "Request phone-state and phone-number permissions for SIM information. Read to execute; open the app to grant permissions.")
-                .Meta(MetaField.Arguments, "(none)")
-                .Meta(MetaField.SampleOutput, "SIM permissions granted."));
             var state = new BaseDirectoryNode("state");
-            state.AddChild(new SimCardsDirectory(getSimCards));
+            if (getSimCards is not null && authorizeSimCards is not null)
+            {
+                control.AddChild(new AuthorizeSimCards(authorizeSimCards)
+                    .Meta(MetaField.Description, "Request phone-state and phone-number permissions for SIM information. Read to execute; open the app to grant permissions.")
+                    .Meta(MetaField.Arguments, "(none)")
+                    .Meta(MetaField.SampleOutput, "SIM permissions granted."));
+                state.AddChild(new SimCardsDirectory(getSimCards));
+            }
+            if (getPermissions is not null)
+                state.AddChild(new StreamNode(() => DescribePermissions(getPermissions()), "permissions"));
             AddChild(state);
         }
         this.AddMetaNodes(control);
@@ -46,6 +53,18 @@ public sealed class MobileService : BaseDirectoryNode, IService
     public Task Start() => Task.CompletedTask;
     public Task Stop() => Task.CompletedTask;
     public void Dispose() { }
+
+    private static string DescribePermissions(MobilePermissions permissions)
+    {
+        static string Status(bool granted) => granted ? "granted" : "not granted";
+        var phoneNumbers = permissions.PhoneNumbers is bool granted ? Status(granted) : "not required";
+        return $"SMS: {Status(permissions.Sms)}\n" +
+               $"Phone state: {Status(permissions.PhoneState)}\n" +
+               $"Phone numbers: {phoneNumbers}\n" +
+               "SMS requires SMS permission; sending on a SIM also requires phone-state permission. " +
+               "Phone-number permission is only needed to read the SIM number. " +
+               "Open the Android app or its system settings to grant missing permissions.\n";
+    }
 
     private sealed class SimCardsDirectory(Func<SimCardsState> getSimCards) : BaseNodeWithMeta
     {
