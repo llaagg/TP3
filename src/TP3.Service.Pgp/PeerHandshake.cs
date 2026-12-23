@@ -8,7 +8,7 @@ using TP3.Protocol;
 namespace TP3.Service.Pgp;
 
 public sealed record PeerHandshakeResult(
-    string Fingerprint, PeerTemplate? Template, SignedPeerSession? Session, Guid? GrantId);
+    string Fingerprint, PeerTemplate? Template, SignedPeerSession? Session);
 
 public static class PeerHandshake
 {
@@ -52,18 +52,18 @@ public static class PeerHandshake
             !proof.AuthProof.ServerFingerprint.Span.SequenceEqual(Convert.FromHexString(ownFingerprint)))
             throw new InvalidDataException("Invalid authentication proof.");
 
-        var approval = registry.Request(peerKey);
-        var approved = approval.Status == PeerApprovalStatus.Approved;
+        var template = registry.Find(peerFingerprint);
+        var approved = template is not null;
         var result = new TP3Message
         {
             AuthResult = new TP3AuthResult
             {
                 Approved = approved,
-                Template = approved ? FormatTemplate(approval.Template!.Value) : ""
+                Template = approved ? FormatTemplate(template!.Value) : ""
             }
         };
         await WritePacket(stream, session.Sign(result), token);
-        return new PeerHandshakeResult(peerFingerprint, approval.Template, approved ? session : null, approval.GrantId);
+        return new PeerHandshakeResult(peerFingerprint, template, approved ? session : null);
     }
 
     public static async Task<PeerHandshakeResult> ConnectAsync(Stream stream, ICryptography identity,
@@ -115,11 +115,11 @@ public static class PeerHandshake
         if (!result.AuthResult.Approved)
         {
             if (result.AuthResult.Template.Length != 0)
-                throw new InvalidDataException("A pending peer cannot have a template.");
-            return new PeerHandshakeResult(serverFingerprint, null, null, null);
+                throw new InvalidDataException("An unapproved peer cannot have a template.");
+            return new PeerHandshakeResult(serverFingerprint, null, null);
         }
         var template = ParseTemplate(result.AuthResult.Template);
-        return new PeerHandshakeResult(serverFingerprint, template, session, null);
+        return new PeerHandshakeResult(serverFingerprint, template, session);
     }
 
     private static string FormatTemplate(PeerTemplate template) => template switch

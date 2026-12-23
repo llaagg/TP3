@@ -207,60 +207,33 @@ in the server logs. The node's persistent state (including its private key) is s
 the current user's local application data directory in `lyrascale/<node-name>`; protect this directory.
 Listener startup runs in the background; check the logs for Tailscale readiness
 or startup errors. Stop the standalone server with Ctrl+C or SIGTERM.
-### Approve a client
+### Allow a client
 
-On the server, print its fingerprint and communicate it to the client through
-a trusted channel:
+The PGP service creates `config/pgp/peers.conf` if it does not exist. Obtain
+the client's full fingerprint with `tp3 identity`, verify it through a trusted
+channel, and add one entry per client:
 
-```sh
-TP3.Server access fingerprint
-TP3.Server run
+```text
+# full fingerprint                            template
+0123456789ABCDEF0123456789ABCDEF01234567     ro
 ```
 
-On the client, verify and pin that fingerprint, then request access:
+Use `min` or `ro`. `min` exposes `/status`; `ro` additionally exposes
+`/services/pgp/state/public-key`. Both are read-only and expose no commands.
+Unknown clients are denied; no pending request is saved. Restart the server to
+apply additions, removals or template changes: existing connections remain
+authorized until the restart. Invalid or duplicate entries prevent startup.
+The config directory is beside the server executable, or the directory
+containing the selected `--boot-file`.
 
-```sh
-export TP3_SERVER_FINGERPRINT=VERIFIED_SERVER_FINGERPRINT
-tp3 identity
-tp3 --host SERVER_TAILSCALE_NAME list
-```
+The server fingerprint is available locally at
+`/services/pgp/state/fingerprint` to trusted in-process callers (and through
+local WebDAV if enabled). Verify it through a trusted channel and set
+`TP3_SERVER_FINGERPRINT` on the client before connecting.
 
-The first request reports that approval is pending. Verify the client's `tp3
-identity` fingerprint through a trusted channel, then on the server:
-
-```sh
-TP3.Server access list
-TP3.Server access approve CLIENT_FINGERPRINT ro
-```
-
-Retry the client command. `min` exposes `/status`; `ro` additionally exposes
-`/services/pgp/state/public-key`. Both are read-only and neither exposes
-commands. Change a grant with `access template CLIENT_FINGERPRINT min|ro`;
-use `access reject` for pending requests and `access revoke` for approved
-clients. Template changes and revocations close active sessions. For a custom
-server boot file, pass `--boot-file PATH` to `run` and to `access` commands.
-
-The same registry is available to trusted in-process TP3 callers through
-`/services/pgp/control/` commands. Write the input and read the output to
-execute:
-
-| Command | Input |
-| --- | --- |
-| `peer-fingerprint` | empty |
-| `peer-list` | empty |
-| `peer-approve` | `CLIENT_FINGERPRINT min\|ro` |
-| `peer-template` | `CLIENT_FINGERPRINT min\|ro` |
-| `peer-reject` | `CLIENT_FINGERPRINT` |
-| `peer-revoke` | `CLIENT_FINGERPRINT` |
-
-For example, an in-process service can call
-`agent.Files.ExecuteTextAsync("/services/pgp/control/peer-approve", "CLIENT_FINGERPRINT ro")`.
-The list output has one fingerprint, status, template and request timestamp per
-line. These commands are not exposed in the `min` or `ro` client templates, so
-the remote `tp3` CLI cannot use them. The server `access` CLI remains available
-for interactive administration. The shared tree, including these commands, is
-also accessible through the existing unauthenticated local WebDAV service; disable
-WebDAV if other local users or processes must not manage approvals.
+Protect `peers.conf` from unauthorized modification. The shared `/config` tree
+can also be exposed through unauthenticated local WebDAV; disable WebDAV if
+other local users or processes must not be able to modify it.
 
 The client uses its existing Tailscale connection and binds its socket to the
 Tailscale interface before connecting, then checks the binding and both endpoint

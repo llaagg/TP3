@@ -21,20 +21,17 @@ public sealed class PeerHandshakeTests : IDisposable
     {
         using var client = new PgpService(Path.Combine(directory, "client"));
         using var server = new PgpService(Path.Combine(directory, "server"));
-        await client.Init(A.Fake<IAgent>());
-        await server.Init(A.Fake<IAgent>());
+        await client.EnsureInitializedAsync();
+        await server.EnsureInitializedAsync();
         var clientKey = await PublicKey(client);
         var serverKey = await PublicKey(server);
-        var registry = new PeerApprovalRegistry(Path.Combine(directory, "server"));
+        var registry = PeerApprovalRegistry.Parse("");
         var fingerprint = PeerApprovalRegistry.GetFingerprint(serverKey);
 
         var pending = await Exchange(client, clientKey, server, serverKey, registry, fingerprint);
         Assert.Null(pending.client.Session);
         Assert.Null(pending.server.Session);
-        var request = Assert.Single(registry.List());
-        Assert.Equal(PeerApprovalStatus.Pending, request.Status);
-
-        registry.Approve(request.Fingerprint, PeerTemplate.ReadOnly);
+        registry = PeerApprovalRegistry.Parse($"{PeerApprovalRegistry.GetFingerprint(clientKey)} ro");
         var approved = await Exchange(client, clientKey, server, serverKey, registry, fingerprint);
         Assert.Equal(PeerTemplate.ReadOnly, approved.client.Template);
         Assert.Equal(PeerTemplate.ReadOnly, approved.server.Template);
@@ -47,11 +44,11 @@ public sealed class PeerHandshakeTests : IDisposable
     {
         using var client = new PgpService(Path.Combine(directory, "client"));
         using var server = new PgpService(Path.Combine(directory, "server"));
-        await client.Init(A.Fake<IAgent>());
-        await server.Init(A.Fake<IAgent>());
+        await client.EnsureInitializedAsync();
+        await server.EnsureInitializedAsync();
         var clientKey = await PublicKey(client);
         var serverKey = await PublicKey(server);
-        var registry = new PeerApprovalRegistry(Path.Combine(directory, "server"));
+        var registry = PeerApprovalRegistry.Parse("");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         using var clientSocket = new TcpClient();
@@ -62,7 +59,7 @@ public sealed class PeerHandshakeTests : IDisposable
             PeerHandshake.ConnectAsync(clientSocket.GetStream(), client, clientKey, "BAD"));
         clientSocket.Close();
         await Assert.ThrowsAsync<EndOfStreamException>(() => serverTask);
-        Assert.Empty(registry.List());
+        Assert.Null(registry.Find(PeerApprovalRegistry.GetFingerprint(clientKey)));
     }
 
     [Fact]
@@ -70,11 +67,11 @@ public sealed class PeerHandshakeTests : IDisposable
     {
         using var client = new PgpService(Path.Combine(directory, "client"));
         using var server = new PgpService(Path.Combine(directory, "server"));
-        await client.Init(A.Fake<IAgent>());
-        await server.Init(A.Fake<IAgent>());
+        await client.EnsureInitializedAsync();
+        await server.EnsureInitializedAsync();
         var clientKey = await PublicKey(client);
         var serverKey = await PublicKey(server);
-        var registry = new PeerApprovalRegistry(Path.Combine(directory, "server"));
+        var registry = PeerApprovalRegistry.Parse("");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         using var clientSocket = new TcpClient();
@@ -98,7 +95,7 @@ public sealed class PeerHandshakeTests : IDisposable
         await stream.WriteAsync(TP3Serializer.SerializeBytes(new TP3Message { AuthProof = new TP3AuthProof() }));
 
         await Assert.ThrowsAsync<InvalidDataException>(() => serverTask);
-        Assert.Empty(registry.List());
+        Assert.Null(registry.Find(PeerApprovalRegistry.GetFingerprint(clientKey)));
     }
 
     [Fact]
@@ -106,13 +103,11 @@ public sealed class PeerHandshakeTests : IDisposable
     {
         using var client = new PgpService(Path.Combine(directory, "client"));
         using var server = new PgpService(Path.Combine(directory, "server"));
-        await client.Init(A.Fake<IAgent>());
-        await server.Init(A.Fake<IAgent>());
+        await client.EnsureInitializedAsync();
+        await server.EnsureInitializedAsync();
         var clientKey = await PublicKey(client);
         var serverKey = await PublicKey(server);
-        var registry = new PeerApprovalRegistry(Path.Combine(directory, "server"));
-        var request = registry.Request(clientKey);
-        registry.Approve(request.Fingerprint, PeerTemplate.Min);
+        var registry = PeerApprovalRegistry.Parse($"{PeerApprovalRegistry.GetFingerprint(clientKey)} min");
 
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

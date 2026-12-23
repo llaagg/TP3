@@ -4,6 +4,7 @@ using FakeItEasy;
 using Org.BouncyCastle.Bcpg.OpenPgp;
 using TP3.Interfaces;
 using TP3.Security;
+using TP3.Service.FileSystem;
 using TP3.Service.Pgp;
 using Tp3Agent = TP3.Agent.Logic.Agent.Agent;
 
@@ -20,7 +21,7 @@ public sealed class PgpServiceTests : IDisposable
         Assert.Equal("uninitialized", await ReadState(service, "status"));
         Assert.Throws<InvalidOperationException>(() => service.Sign("test"u8.ToArray()));
         await Assert.ThrowsAsync<ArgumentException>(() => RunInit(service, " "));
-        await service.Init(A.Fake<IAgent>());
+        await service.Init(ConfiguredAgent());
         Assert.Equal("initialized", await ReadState(service, "status"));
         var publicKey = await ReadState(service, "public-key");
         var path = Path.Combine(directory, "pgp", "identity.json");
@@ -47,7 +48,7 @@ public sealed class PgpServiceTests : IDisposable
         Assert.Equal("PGP already initialized.", await RunInit(service, "Another user"));
         Assert.Equal(saved, await File.ReadAllTextAsync(path));
         using var restarted = new PgpService(directory);
-        await restarted.Init(A.Fake<IAgent>());
+        await restarted.Init(ConfiguredAgent());
         Assert.Equal(publicKey, await ReadState(restarted, "public-key"));
         ICryptography crypto = restarted;
         var signature = crypto.Sign("hello"u8.ToArray());
@@ -63,56 +64,57 @@ public sealed class PgpServiceTests : IDisposable
     {
         using var first = new PgpService(directory);
         using var second = new PgpService(directory);
-        await Task.WhenAll(Task.Run(() => first.Init(A.Fake<IAgent>())),
-            Task.Run(() => second.Init(A.Fake<IAgent>())));
+        await Task.WhenAll(Task.Run(() => first.Init(ConfiguredAgent())),
+            Task.Run(() => second.Init(ConfiguredAgent())));
         Assert.Equal(await ReadState(first, "public-key"), await ReadState(second, "public-key"));
     }
 
     [Fact]
     public async Task ControlAndStateWorkThroughAgentFileClient()
     {
+        Directory.CreateDirectory(directory);
         using var service = new PgpService(directory);
-        using var agent = new Tp3Agent(services: [service]);
+        using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(directory));
         await agent.Init();
         Assert.Equal("PGP already initialized.",
             await agent.Files.ExecuteTextAsync("/services/pgp/control/init", "Alice <alice@example.test>"));
         Assert.Equal("initialized", await agent.Files.ReadAllTextAsync("/services/pgp/state/status"));
+        Assert.Equal(PeerApprovalRegistry.GetFingerprint(service.PublicKey),
+            await agent.Files.ReadAllTextAsync("/services/pgp/state/fingerprint"));
         Assert.Contains("BEGIN PGP PUBLIC KEY BLOCK",
             await agent.Files.ReadAllTextAsync("/services/pgp/state/public-key"));
     }
 
     [Fact]
-    public async Task PeerControlCommandsManageTheSharedApprovalRegistry()
+    public async Task PeerConfigurationIsCreatedAndLoadedOnlyOnInitialization()
     {
         using var service = new PgpService(directory);
-        using var agent = new Tp3Agent(services: [service]);
+        var agent = ConfiguredAgent();
+        await service.Init(agent);
+        var path = Path.Combine(directory, "pgp", "peers.conf");
+        Assert.True(File.Exists(path));
+        var fingerprint = PeerApprovalRegistry.GetFingerprint(PgpCrypt.GenerateKeyPair("peer@example.test").publicKey);
+        await File.WriteAllTextAsync(path, $"{fingerprint} ro\n");
+        Assert.Null(service.PeerApprovals.Find(fingerprint));
+        using var restarted = new PgpService(directory);
+        await restarted.Init(agent);
+        Assert.Equal(PeerTemplate.ReadOnly, restarted.PeerApprovals.Find(fingerprint));
+        Assert.Equal($"{fingerprint} ro\n", await File.ReadAllTextAsync(path));
+        await File.WriteAllTextAsync(path, $"{fingerprint} full\n");
+        using var invalid = new PgpService(directory);
+        await Assert.ThrowsAsync<InvalidDataException>(() => invalid.Init(agent));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => invalid.Start()));
+    }
+
+    [Fact]
+    public async Task InvalidPeerConfigurationPreventsAgentStart()
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "pgp"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "pgp", "peers.conf"), "not-a-fingerprint ro");
+        using var service = new PgpService(directory);
+        using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(directory));
         await agent.Init();
-        const string control = "/services/pgp/control/";
-        var registry = new PeerApprovalRegistry(directory);
-        var request = registry.Request(PgpCrypt.GenerateKeyPair("peer@example.test").publicKey);
-
-        Assert.Equal(PeerApprovalRegistry.GetFingerprint(service.PublicKey),
-            (await agent.Files.ExecuteTextAsync(control + "peer-fingerprint", "")).Trim());
-        Assert.Contains($"{request.Fingerprint} pending -", await agent.Files.ExecuteTextAsync(control + "peer-list", ""));
-        await Assert.ThrowsAsync<IOException>(() =>
-            agent.Files.ExecuteTextAsync(control + "peer-approve", $"{request.Fingerprint} full"));
-        Assert.Equal(PeerApprovalStatus.Pending, Assert.Single(registry.List()).Status);
-        await Assert.ThrowsAsync<IOException>(() =>
-            agent.Files.ExecuteTextAsync(control + "peer-approve", $"{request.Fingerprint} ro extra"));
-
-        Assert.Contains("updated", await agent.Files.ExecuteTextAsync(control + "peer-approve", $"{request.Fingerprint} ro"));
-        Assert.Contains($"{request.Fingerprint} approved ro", await agent.Files.ExecuteTextAsync(control + "peer-list", ""));
-        var firstGrant = Assert.Single(registry.List()).GrantId;
-        await agent.Files.ExecuteTextAsync(control + "peer-template", $"{request.Fingerprint} min");
-        var changed = Assert.Single(registry.List());
-        Assert.Equal(PeerTemplate.Min, changed.Template);
-        Assert.NotEqual(firstGrant, changed.GrantId);
-        await agent.Files.ExecuteTextAsync(control + "peer-revoke", request.Fingerprint);
-        Assert.Empty(registry.List());
-        await Assert.ThrowsAsync<IOException>(() => agent.Files.ExecuteTextAsync(control + "peer-revoke", request.Fingerprint));
-        registry.Request(request.PublicKey);
-        await agent.Files.ExecuteTextAsync(control + "peer-reject", request.Fingerprint);
-        Assert.Empty(registry.List());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => agent.Start());
     }
 
     [Fact]
@@ -124,7 +126,7 @@ public sealed class PgpServiceTests : IDisposable
         var saved = await File.ReadAllTextAsync(path);
 
         using var restarted = new PgpService(directory);
-        await restarted.Init(A.Fake<IAgent>());
+        await restarted.Init(ConfiguredAgent());
 
         Assert.Equal(saved, await File.ReadAllTextAsync(path));
         using var identity = JsonDocument.Parse(saved);
@@ -139,7 +141,7 @@ public sealed class PgpServiceTests : IDisposable
         var path = Path.Combine(pgpDirectory, "identity.json");
         await File.WriteAllTextAsync(path, "{}");
         using var service = new PgpService(directory);
-        await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(A.Fake<IAgent>()));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(ConfiguredAgent()));
         await Assert.ThrowsAsync<InvalidDataException>(() => RunInit(service, "Alice"));
         Assert.Equal("{}", await File.ReadAllTextAsync(path));
     }
@@ -156,7 +158,7 @@ public sealed class PgpServiceTests : IDisposable
         await File.WriteAllTextAsync(path, invalid);
 
         using var restarted = new PgpService(directory);
-        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.Init(A.Fake<IAgent>()));
+        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.Init(ConfiguredAgent()));
         Assert.Equal(invalid, await File.ReadAllTextAsync(path));
     }
 
@@ -173,8 +175,16 @@ public sealed class PgpServiceTests : IDisposable
         await File.WriteAllTextAsync(path, invalid);
 
         using var restarted = new PgpService(directory);
-        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.Init(A.Fake<IAgent>()));
+        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.Init(ConfiguredAgent()));
         Assert.Equal(invalid, await File.ReadAllTextAsync(path));
+    }
+
+    private IAgent ConfiguredAgent()
+    {
+        Directory.CreateDirectory(directory);
+        var agent = A.Fake<IAgent>();
+        A.CallTo(() => agent.Configuration).Returns(new FileSystemServiceConfiguration(directory));
+        return agent;
     }
 
     private static async Task<string> RunInit(PgpService service, string userId)

@@ -36,7 +36,7 @@ The Tailscale listener authenticates PGP identities before `ATTACH`. The client
 pins the server's full fingerprint, then verifies a signed challenge echoing
 its fresh nonce and identity. The client's signed proof binds the server
 fingerprint and nonce to the fresh server-generated session ID. An unknown
-client gets no namespace until an administrator verifies and approves its key.
+client gets no namespace unless its verified fingerprint is in `peers.conf`.
 Tailscale supplies connection confidentiality; TP3 signatures alone do not.
 
 The signature contains the exact serialized `TP3SigningContext` and a binary
@@ -55,8 +55,7 @@ message, and reject malformed input or multiple signature fields.
 Version 1 includes the full OpenPGP fingerprint, session ID, direction and
 per-direction sequence number. The signed-session implementation accepts
 RSA keys of at least 2048 bits and SHA-256 detached signatures; it rejects
-unsigned, invalid, out-of-order and replayed messages. Approval changes
-invalidate the session's grant and active connections are closed.
+unsigned, invalid, out-of-order and replayed messages.
 
 An approved connection receives an isolated root: `min` provides only
 `/status`; `ro` additionally provides `/services/pgp/state/public-key`.
@@ -64,14 +63,13 @@ Neither template exposes commands or writes. The shared startup bindings,
 filesystem and namespace-management commands are not exposed through these
 templates. Agent-local service calls remain trusted and use the shared tree.
 
-The standalone server's `access list`, `access approve <fingerprint> min|ro`,
-`access template <fingerprint> min|ro`, `access reject <fingerprint>`, and
-`access revoke <fingerprint>` commands manage the local registry. Add
-`--boot-file <path>` to select a host configuration directory. Registry files are under
-`config/peer-access`: protect them from unauthorized modification, including
-through the filesystem and WebDAV services. Equivalent peer-management
-commands are in the shared `/services/pgp/control` tree; the restricted
-templates do not expose them, but the existing WebDAV service does.
+The PGP service reads `config/pgp/peers.conf` at initialization. Each
+non-comment line contains a verified full fingerprint and `min` or `ro`;
+invalid or duplicate entries prevent service startup. Restart to apply changes,
+including removal or reassignment; existing sessions remain active until then.
+No pending requests are stored. Protect this file from unauthorized modification,
+including through the filesystem and WebDAV services. The server fingerprint is
+available in the trusted local tree at `/services/pgp/state/fingerprint`.
 
 ## Resource Model
 

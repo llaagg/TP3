@@ -9,6 +9,7 @@ using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol.Client;
 using TP3.Service.Pgp;
+using TP3.Service.FileSystem;
 using TP3.Service.TailScale;
 using Tp3Agent = TP3.Agent.Logic.Agent.Agent;
 
@@ -19,23 +20,22 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"tp3-auth-transport-{Guid.NewGuid():N}");
 
     [Fact]
-    public async Task ApprovedPeerGetsReadOnlyNamespaceAndRevocationClosesConnection()
+    public async Task ConfiguredPeerGetsReadOnlyNamespaceAndChangesRequireRestart()
     {
         using var serverIdentity = new PgpService(Path.Combine(directory, "server"));
         using var clientIdentity = new PgpService(Path.Combine(directory, "client"));
-        using var agent = new Tp3Agent(services: [serverIdentity]);
-        await agent.Init();
         await clientIdentity.EnsureInitializedAsync();
+        var clientFingerprint = PeerApprovalRegistry.GetFingerprint(clientIdentity.PublicKey);
+        var configDirectory = Path.Combine(directory, "server");
+        Directory.CreateDirectory(Path.Combine(configDirectory, "pgp"));
+        var configPath = Path.Combine(configDirectory, "pgp", "peers.conf");
+        await File.WriteAllTextAsync(configPath, $"{clientFingerprint} ro\n");
+        using var agent = new Tp3Agent(services: [serverIdentity],
+            configuration: new FileSystemServiceConfiguration(configDirectory));
+        await agent.Init();
         using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: serverIdentity);
         await agent.AddTransport(transport);
         var fingerprint = PeerApprovalRegistry.GetFingerprint(serverIdentity.PublicKey);
-
-        var pending = await Connect(transport, clientIdentity, fingerprint);
-        Assert.Null(pending.result.Session);
-        pending.client.Dispose();
-        await pending.handler;
-        var request = Assert.Single(serverIdentity.PeerApprovals.List());
-        await agent.Files.ExecuteTextAsync("/services/pgp/control/peer-approve", $"{request.Fingerprint} ro");
 
         var approved = await Connect(transport, clientIdentity, fingerprint);
         using var client = approved.client;
@@ -61,10 +61,27 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         await channel.WriteAsync(new TP3Message { Tag = "status", WriteRequest = new TP3WriteRequest() });
         Assert.Equal("access_denied", (await channel.ReadAsync()).Error.Message);
 
-        await agent.Files.ExecuteTextAsync("/services/pgp/control/peer-revoke", request.Fingerprint);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await Assert.ThrowsAnyAsync<IOException>(() => channel.ReadAsync(timeout.Token));
-        await approved.handler.WaitAsync(timeout.Token);
+        await File.WriteAllTextAsync(configPath, "");
+        Assert.Equal(PeerTemplate.ReadOnly, serverIdentity.PeerApprovals.Find(clientFingerprint));
+        await channel.WriteAsync(new TP3Message
+        {
+            Tag = "status",
+            ReadRequest = new TP3ReadRequest { MaxBytes = 100 }
+        });
+        Assert.Equal("online\n", (await channel.ReadAsync()).ReadResponse.Data.ToStringUtf8());
+        using var restarted = new PgpService(configDirectory);
+        using var restartedAgent = new Tp3Agent(services: [restarted],
+            configuration: new FileSystemServiceConfiguration(configDirectory));
+        await restartedAgent.Init();
+        Assert.Null(restarted.PeerApprovals.Find(clientFingerprint));
+        using var restartedTransport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: restarted);
+        await restartedAgent.AddTransport(restartedTransport);
+        var denied = await Connect(restartedTransport, clientIdentity, fingerprint);
+        Assert.Null(denied.result.Session);
+        denied.client.Dispose();
+        await denied.handler.WaitAsync(TimeSpan.FromSeconds(5));
+        channel.Dispose();
+        await approved.handler.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -110,11 +127,14 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         var clientDirectory = Path.Combine(directory, "client");
         using var serverIdentity = new PgpService(Path.Combine(directory, "server"));
         using var clientIdentity = new PgpService(clientDirectory);
-        using var agent = new Tp3Agent(services: [serverIdentity]);
-        await agent.Init();
         await clientIdentity.EnsureInitializedAsync();
-        var request = serverIdentity.PeerApprovals.Request(clientIdentity.PublicKey);
-        serverIdentity.PeerApprovals.Approve(request.Fingerprint, PeerTemplate.Min);
+        var configDirectory = Path.Combine(directory, "server");
+        Directory.CreateDirectory(Path.Combine(configDirectory, "pgp"));
+        await File.WriteAllTextAsync(Path.Combine(configDirectory, "pgp", "peers.conf"),
+            $"{PeerApprovalRegistry.GetFingerprint(clientIdentity.PublicKey)} min\n");
+        using var agent = new Tp3Agent(services: [serverIdentity],
+            configuration: new FileSystemServiceConfiguration(configDirectory));
+        await agent.Init();
         using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: serverIdentity);
         await agent.AddTransport(transport);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -157,7 +177,10 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
     public async Task UnsignedClientCannotAttachOrCreateARequest()
     {
         using var identity = new PgpService(Path.Combine(directory, "server"));
-        using var agent = new Tp3Agent(services: [identity]);
+        var configDirectory = Path.Combine(directory, "server");
+        Directory.CreateDirectory(configDirectory);
+        using var agent = new Tp3Agent(services: [identity],
+            configuration: new FileSystemServiceConfiguration(configDirectory));
         await agent.Init();
         using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: identity);
         await agent.AddTransport(transport);
@@ -170,7 +193,7 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         await client.GetStream().WriteAsync(TP3Serializer.SerializeBytes(
             new TP3Message { Tag = "root", AttachRequest = new TP3AttachRequest() }));
         await Assert.ThrowsAsync<InvalidDataException>(() => handler);
-        Assert.Empty(identity.PeerApprovals.List());
+        Assert.Null(identity.PeerApprovals.Find(new string('F', 40)));
     }
 
     [Fact]

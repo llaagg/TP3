@@ -43,8 +43,7 @@ public static class ServerCommandLine
 
         var rootCommand = new RootCommand("TP3 CLI")
         {
-            runCommand,
-            PeerAccessCommand(logger)
+            runCommand
         };
 
         rootCommand.SetHandler(() =>
@@ -53,96 +52,6 @@ public static class ServerCommandLine
         });
 
         return rootCommand.InvokeAsync(args);
-    }
-
-    private static Command PeerAccessCommand(ITP3Logger logger)
-    {
-        var bootFile = new Option<string>("--boot-file",
-            () => Path.Combine(AppContext.BaseDirectory, "config", "boot.tp3"),
-            "Host service configuration path");
-        var access = new Command("access", "Manage peer approvals");
-        access.AddGlobalOption(bootFile);
-
-        var list = new Command("list", "List pending and approved peers");
-        list.SetHandler((InvocationContext context) => Execute(context, registry =>
-        {
-            foreach (var peer in registry.List())
-            {
-                var template = peer.Template switch
-                {
-                    PeerTemplate.Min => "min",
-                    PeerTemplate.ReadOnly => "ro",
-                    null => "-",
-                    _ => throw new InvalidDataException("Unsupported peer template.")
-                };
-                Console.WriteLine($"{peer.Fingerprint} {peer.Status.ToString().ToLowerInvariant()} {template} {peer.RequestedAt:O}");
-            }
-        }));
-        access.AddCommand(list);
-        var fingerprintCommand = new Command("fingerprint", "Show the server PGP fingerprint");
-        fingerprintCommand.SetHandler(async (InvocationContext context) =>
-        {
-            try
-            {
-                var path = Path.GetFullPath(context.ParseResult.GetValueForOption(bootFile)!);
-                using var identity = new PgpService(Path.GetDirectoryName(path)!);
-                await identity.EnsureInitializedAsync();
-                Console.WriteLine(PeerApprovalRegistry.GetFingerprint(identity.PublicKey));
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Unable to read server fingerprint.");
-                context.ExitCode = 1;
-            }
-        });
-        access.AddCommand(fingerprintCommand);
-        access.AddCommand(ChangeCommand("approve", "Approve a pending fingerprint", needsTemplate: true,
-            (registry, fingerprint, template) => registry.Approve(fingerprint, template!.Value)));
-        access.AddCommand(ChangeCommand("template", "Change an approved peer's template", needsTemplate: true,
-            (registry, fingerprint, template) => registry.ChangeTemplate(fingerprint, template!.Value)));
-        access.AddCommand(ChangeCommand("reject", "Reject a pending fingerprint", needsTemplate: false,
-            (registry, fingerprint, _) => registry.Reject(fingerprint)));
-        access.AddCommand(ChangeCommand("revoke", "Revoke an approved fingerprint", needsTemplate: false,
-            (registry, fingerprint, _) => registry.Revoke(fingerprint)));
-        return access;
-
-        Command ChangeCommand(string name, string description, bool needsTemplate,
-            Action<PeerApprovalRegistry, string, PeerTemplate?> action)
-        {
-            var fingerprint = new Argument<string>("fingerprint", "Full PGP public-key fingerprint");
-            var template = new Argument<string>("template", "Access template: min or ro");
-            var command = new Command(name, description) { fingerprint };
-            if (needsTemplate)
-                command.AddArgument(template);
-            command.SetHandler((InvocationContext context) => Execute(context, registry =>
-            {
-                PeerTemplate? selected = needsTemplate
-                    ? context.ParseResult.GetValueForArgument(template) switch
-                    {
-                        "min" => PeerTemplate.Min,
-                        "ro" => PeerTemplate.ReadOnly,
-                        _ => throw new ArgumentException("Template must be min or ro.")
-                    }
-                    : null;
-                action(registry, context.ParseResult.GetValueForArgument(fingerprint), selected);
-            }));
-            return command;
-        }
-
-        void Execute(InvocationContext context, Action<PeerApprovalRegistry> action)
-        {
-            try
-            {
-                var path = Path.GetFullPath(context.ParseResult.GetValueForOption(bootFile)!);
-                var registry = new PeerApprovalRegistry(Path.GetDirectoryName(path)!);
-                action(registry);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Peer access command failed.");
-                context.ExitCode = 1;
-            }
-        }
     }
 
     private static async Task ExecuteStart(string bootFile, ITP3Logger logger)

@@ -49,6 +49,7 @@ internal class TailscaleTransport : INetworkTransport
         if (identity is null)
             throw new InvalidOperationException("A PGP identity is required for Tailscale access.");
         _ = identity.PublicKey;
+        _ = identity.PeerApprovals;
 
         if (Interlocked.Exchange(ref started, 1) != 0)
         {
@@ -149,7 +150,7 @@ internal class TailscaleTransport : INetworkTransport
             using var connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var authentication = await PeerHandshake.AcceptAsync(stream, pgp, pgp.PublicKey,
                 pgp.PeerApprovals, connectionCancellation.Token).ConfigureAwait(false);
-            if (authentication.Session is null || authentication.GrantId is null || authentication.Template is null)
+            if (authentication.Session is null || authentication.Template is null)
                 return;
             using var channel = new SignedPeerChannel(stream, authentication.Session);
             var root = authentication.Template switch
@@ -158,15 +159,12 @@ internal class TailscaleTransport : INetworkTransport
                 PeerTemplate.ReadOnly => RestrictedNamespace.CreateReadOnly(pgp.PublicKey),
                 _ => throw new InvalidDataException("Unsupported peer template.")
             };
-            var session = new TailscaleSession(channel, transport!, this, root, pgp.PeerApprovals,
-                authentication.Fingerprint, authentication.GrantId.Value, authentication.Template.Value);
+            var session = new TailscaleSession(channel, transport!, this, root);
             var registered = false;
-            Task? monitor = null;
             try
             {
                 transport!.NewUserNetworkConnection(session);
                 registered = true;
-                monitor = MonitorAccessAsync(session, connectionCancellation, channel);
                 while (!connectionCancellation.IsCancellationRequested)
                 {
                     var message = await channel.ReadAsync(connectionCancellation.Token).ConfigureAwait(false);
@@ -201,38 +199,9 @@ internal class TailscaleTransport : INetworkTransport
             finally
             {
                 connectionCancellation.Cancel();
-                if (monitor is not null)
-                    await monitor.ConfigureAwait(false);
                 if (registered)
                     transport!.CloseConnection(session);
             }
-        }
-    }
-
-    private async Task MonitorAccessAsync(TailscaleSession session, CancellationTokenSource cancellationSource,
-        SignedPeerChannel channel)
-    {
-        try
-        {
-            while (!cancellationSource.IsCancellationRequested)
-            {
-                if (!session.IsAccessAllowed)
-                {
-                    cancellationSource.Cancel();
-                    channel.Dispose();
-                    return;
-                }
-                await Task.Delay(TimeSpan.FromSeconds(1), cancellationSource.Token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationSource.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Unable to verify peer approval; closing connection.");
-            cancellationSource.Cancel();
-            channel.Dispose();
         }
     }
 
@@ -262,28 +231,18 @@ internal class TailscaleTransport : INetworkTransport
 
     private sealed class TailscaleSession : IRestrictedPeerPipe
     {
-        private readonly PeerApprovalRegistry registry;
-        private readonly string fingerprint;
-        private readonly Guid grantId;
-        private readonly PeerTemplate template;
-
         public TailscaleSession(SignedPeerChannel channel, ITP3Transport transport, INetworkTransport networkTransport,
-            INode root, PeerApprovalRegistry registry, string fingerprint, Guid grantId, PeerTemplate template)
+            INode root)
         {
             Channel = channel;
             TP3Transport = transport;
             Transport = networkTransport;
             RestrictedRoot = root;
-            this.registry = registry;
-            this.fingerprint = fingerprint;
-            this.grantId = grantId;
-            this.template = template;
         }
 
         public SignedPeerChannel Channel { get; }
         public INode RestrictedRoot { get; }
-        public bool IsAccessAllowed => registry.List().Any(peer => peer.Fingerprint == fingerprint &&
-            peer.Status == PeerApprovalStatus.Approved && peer.GrantId == grantId && peer.Template == template);
+        public bool IsAccessAllowed => true;
         public INetworkTransport Transport { get; }
         public ITP3Transport TP3Transport { get; }
         public string AgentID { get; } = Guid.NewGuid().ToString("N");

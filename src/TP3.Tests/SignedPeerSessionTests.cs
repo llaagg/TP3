@@ -16,8 +16,8 @@ public sealed class SignedPeerSessionTests : IDisposable
     {
         using var clientKey = new PgpService(Path.Combine(directory, "client"));
         using var serverKey = new PgpService(Path.Combine(directory, "server"));
-        await clientKey.Init(A.Fake<IAgent>());
-        await serverKey.Init(A.Fake<IAgent>());
+        await clientKey.EnsureInitializedAsync();
+        await serverKey.EnsureInitializedAsync();
         var clientPublic = await PublicKey(clientKey);
         var serverPublic = await PublicKey(serverKey);
         var id = RandomNumberGenerator.GetBytes(32);
@@ -39,8 +39,8 @@ public sealed class SignedPeerSessionTests : IDisposable
     {
         using var clientKey = new PgpService(Path.Combine(directory, "client"));
         using var serverKey = new PgpService(Path.Combine(directory, "server"));
-        await clientKey.Init(A.Fake<IAgent>());
-        await serverKey.Init(A.Fake<IAgent>());
+        await clientKey.EnsureInitializedAsync();
+        await serverKey.EnsureInitializedAsync();
         var clientPublic = await PublicKey(clientKey);
         var serverPublic = await PublicKey(serverKey);
         var id = RandomNumberGenerator.GetBytes(32);
