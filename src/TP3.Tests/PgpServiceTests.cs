@@ -82,6 +82,40 @@ public sealed class PgpServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PeerControlCommandsManageTheSharedApprovalRegistry()
+    {
+        using var service = new PgpService(directory);
+        using var agent = new Tp3Agent(services: [service]);
+        await agent.Init();
+        const string control = "/services/pgp/control/";
+        var registry = new PeerApprovalRegistry(directory);
+        var request = registry.Request(PgpCrypt.GenerateKeyPair("peer@example.test").publicKey);
+
+        Assert.Equal(PeerApprovalRegistry.GetFingerprint(service.PublicKey),
+            (await agent.Files.ExecuteTextAsync(control + "peer-fingerprint", "")).Trim());
+        Assert.Contains($"{request.Fingerprint} pending -", await agent.Files.ExecuteTextAsync(control + "peer-list", ""));
+        await Assert.ThrowsAsync<IOException>(() =>
+            agent.Files.ExecuteTextAsync(control + "peer-approve", $"{request.Fingerprint} full"));
+        Assert.Equal(PeerApprovalStatus.Pending, Assert.Single(registry.List()).Status);
+        await Assert.ThrowsAsync<IOException>(() =>
+            agent.Files.ExecuteTextAsync(control + "peer-approve", $"{request.Fingerprint} ro extra"));
+
+        Assert.Contains("updated", await agent.Files.ExecuteTextAsync(control + "peer-approve", $"{request.Fingerprint} ro"));
+        Assert.Contains($"{request.Fingerprint} approved ro", await agent.Files.ExecuteTextAsync(control + "peer-list", ""));
+        var firstGrant = Assert.Single(registry.List()).GrantId;
+        await agent.Files.ExecuteTextAsync(control + "peer-template", $"{request.Fingerprint} min");
+        var changed = Assert.Single(registry.List());
+        Assert.Equal(PeerTemplate.Min, changed.Template);
+        Assert.NotEqual(firstGrant, changed.GrantId);
+        await agent.Files.ExecuteTextAsync(control + "peer-revoke", request.Fingerprint);
+        Assert.Empty(registry.List());
+        await Assert.ThrowsAsync<IOException>(() => agent.Files.ExecuteTextAsync(control + "peer-revoke", request.Fingerprint));
+        registry.Request(request.PublicKey);
+        await agent.Files.ExecuteTextAsync(control + "peer-reject", request.Fingerprint);
+        Assert.Empty(registry.List());
+    }
+
+    [Fact]
     public async Task StartupPreservesExistingIdentityWithDifferentUserId()
     {
         using var service = new PgpService(directory);

@@ -28,7 +28,7 @@ public class SessionManagementTests
             shared.Bind("/services/service1/state", "/default");
             shared.Bind("/services/name-spaces/control/bind", "/bind-alias");
             var transport = first.TP3Transport;
-            var second = A.Fake<INetworkPipe>();
+            var second = A.Fake<INetworkPipe>(options => options.Implements<IInProcessPipe>());
             A.CallTo(() => second.AgentID).Returns("second");
             A.CallTo(() => second.TP3Transport).Returns(transport);
             transport.NewUserNetworkConnection(second);

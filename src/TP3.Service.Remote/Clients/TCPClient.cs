@@ -2,6 +2,8 @@
 using System.Net.Sockets;
 using TP3.Agent.Logic.Protocol;
 using TP3.Messages;
+using TP3.Interfaces;
+using TP3.Service.Pgp;
 
 /// <summary>
 /// Used as a connection to another server via TCP
@@ -14,7 +16,7 @@ public class TCPTP3RemoveClient
     public int Port { get; private set; }
     public string Host { get; private set; }
     private readonly ITP3Logger? logger;
-    private NetworkStream TcpStream;
+    private IAuthenticatedChannel? channel;
     private TcpClient TcpClient;
     private string rootTag;
 
@@ -35,8 +37,11 @@ public class TCPTP3RemoveClient
     public async Task ConnectAsync()
     {
         this.logger?.LogInformation("Connecting to remote server {Host}:{Port}...", Host, Port);
+        TailscaleConnection.ValidateHost(Host);
+        TailscaleConnection.Bind(this.TcpClient.Client);
         await this.TcpClient.ConnectAsync(Host, Port).ConfigureAwait(false);
-        this.TcpStream = this.TcpClient.GetStream();
+        TailscaleConnection.Validate(this.TcpClient.Client);
+        channel = await PgpClientAuthenticator.FromEnvironment().AuthenticateAsync(this.TcpClient.GetStream());
     }
 
     public async Task TP3Attach()
@@ -74,9 +79,8 @@ public class TCPTP3RemoveClient
     {
         EnsureConnected();
 
-        var packet = TP3Serializer.SerializeBytes(message);
         logger?.LogInformation("Sending message to IPC server: {Message}", message);
-        await TcpStream!.WriteAsync(packet.AsMemory(0, packet.Length)).ConfigureAwait(false);
+        await channel!.WriteAsync(message).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<TP3Message> ListenAsync(CancellationToken cancellationToken = default)
@@ -96,7 +100,7 @@ public class TCPTP3RemoveClient
             TP3Message response;
             try
             {
-                response = await TP3Serializer.ReadMessageAsync(TcpStream!, cancellationToken).ConfigureAwait(false);
+                response = await channel!.ReadAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (EndOfStreamException)
             {
@@ -115,7 +119,7 @@ public class TCPTP3RemoveClient
 
     private void EnsureConnected()
     {
-        if (TcpStream == null || !TcpClient.Connected)
+        if (channel == null || !TcpClient.Connected)
         {
             throw new InvalidOperationException("Not connected to the server.");
         }

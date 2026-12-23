@@ -19,6 +19,7 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
 
     public PgpService(string configDirectory) : base("pgp")
     {
+        PeerApprovals = new PeerApprovalRegistry(configDirectory);
         directory = Path.Combine(Path.GetFullPath(configDirectory), "pgp");
         identityPath = Path.Combine(directory, "identity.json");
         this.Meta(MetaField.Description, "Local PGP identity and detached signatures.");
@@ -28,6 +29,16 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
         var control = new BaseDirectoryNode("control");
         control.AddChild(new InitializeCommand(this)
             .Meta(MetaField.Description, "Initialize once. Input: PGP user ID as text. Output: initialization status."));
+        foreach (var (name, description) in new (string, string)[]
+        {
+            ("peer-fingerprint", "Show the server fingerprint. Input: empty text."),
+            ("peer-list", "List pending and approved peers. Input: empty text."),
+            ("peer-approve", "Approve a pending peer. Input: fingerprint and template (min or ro)."),
+            ("peer-template", "Change an approved peer's template. Input: fingerprint and template (min or ro)."),
+            ("peer-reject", "Reject a pending peer. Input: fingerprint."),
+            ("peer-revoke", "Revoke an approved peer. Input: fingerprint.")
+        })
+            control.AddChild(new PeerAccessCommand(name, this).Meta(MetaField.Description, description));
         this.AddMetaNodes(control);
         AddChild(state);
         AddChild(control);
@@ -35,8 +46,13 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
 
     public async Task Init(IAgent me)
     {
-        await Initialize($"{Environment.UserName}@{Environment.MachineName}");
+        await EnsureInitializedAsync();
     }
+
+    public Task<bool> EnsureInitializedAsync() => Initialize($"{Environment.UserName}@{Environment.MachineName}");
+
+    public string PublicKey => GetIdentity().PublicKey;
+    public PeerApprovalRegistry PeerApprovals { get; }
 
     public Task Start() => Task.CompletedTask;
     public Task Stop() => Task.CompletedTask;
@@ -165,6 +181,69 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
         var bundle = new PgpPublicKeyRingBundle(PgpUtilities.GetDecoderStream(input));
         return bundle.GetKeyRings().Cast<PgpPublicKeyRing>().Select(ring => ring.GetPublicKey())
             .FirstOrDefault() ?? throw new InvalidDataException("PGP public key not found.");
+    }
+
+    private sealed class PeerAccessCommand(string name, PgpService service) : BaseControlParamsArgsCommand
+    {
+        public override string Name => name;
+
+        protected override async Task HandleParamsArgsCommand(Stream output, params string[]? args)
+        {
+            args ??= [];
+            var expected = name switch
+            {
+                "peer-fingerprint" or "peer-list" => 0,
+                "peer-reject" or "peer-revoke" => 1,
+                "peer-approve" or "peer-template" => 2,
+                _ => throw new InvalidOperationException("Unknown peer access command.")
+            };
+            if (args.Length != expected)
+                throw new ArgumentException($"{name} requires {expected} argument(s).");
+
+            var registry = service.PeerApprovals;
+            using var writer = new StreamWriter(output, leaveOpen: true);
+            switch (name)
+            {
+                case "peer-fingerprint":
+                    await writer.WriteLineAsync(PeerApprovalRegistry.GetFingerprint(service.PublicKey));
+                    break;
+                case "peer-list":
+                    foreach (var peer in registry.List())
+                    {
+                        var template = peer.Template switch
+                        {
+                            PeerTemplate.Min => "min",
+                            PeerTemplate.ReadOnly => "ro",
+                            null => "-",
+                            _ => throw new InvalidDataException("Unsupported peer template.")
+                        };
+                        await writer.WriteLineAsync($"{peer.Fingerprint} {peer.Status.ToString().ToLowerInvariant()} {template} {peer.RequestedAt:O}");
+                    }
+                    break;
+                case "peer-approve":
+                case "peer-template":
+                    var selected = args[1] switch
+                    {
+                        "min" => PeerTemplate.Min,
+                        "ro" => PeerTemplate.ReadOnly,
+                        _ => throw new ArgumentException("Template must be min or ro.")
+                    };
+                    if (name == "peer-approve")
+                        registry.Approve(args[0], selected);
+                    else
+                        registry.ChangeTemplate(args[0], selected);
+                    await writer.WriteLineAsync("Peer access updated.");
+                    break;
+                case "peer-reject":
+                    registry.Reject(args[0]);
+                    await writer.WriteLineAsync("Peer access updated.");
+                    break;
+                case "peer-revoke":
+                    registry.Revoke(args[0]);
+                    await writer.WriteLineAsync("Peer access updated.");
+                    break;
+            }
+        }
     }
 
     private sealed class InitializeCommand(PgpService service) : BaseControlCommand

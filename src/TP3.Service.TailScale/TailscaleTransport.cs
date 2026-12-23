@@ -4,6 +4,8 @@ using System.Net.Sockets;
 using TP3.Agent.Logic.Protocol;
 using TP3.Interfaces;
 using TP3.Messages;
+using TP3.Agent.Logic.Agent;
+using TP3.Service.Pgp;
 
 namespace TP3.Service.TailScale;
 
@@ -12,16 +14,18 @@ internal class TailscaleTransport : INetworkTransport
     private readonly ITP3Logger logger;
     private readonly int port;
     private readonly bool localhost;
+    private readonly PgpService? identity;
     private readonly CancellationTokenSource cancellation = new();
     private ITP3Transport? transport;
     private int started;
     private Task? runTask;
 
-    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false)
+    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false, PgpService? identity = null)
     {
         this.logger = logger;
         this.port = port;
         this.localhost = localhost;
+        this.identity = identity;
     }
 
     internal IPEndPoint? LocalEndpoint { get; private set; }
@@ -40,6 +44,11 @@ internal class TailscaleTransport : INetworkTransport
         {
             throw new InvalidOperationException("Transport is not initialized. Call Init() before Start().");
         }
+        if (localhost)
+            throw new InvalidOperationException("The localhost TP3 listener is disabled.");
+        if (identity is null)
+            throw new InvalidOperationException("A PGP identity is required for Tailscale access.");
+        _ = identity.PublicKey;
 
         if (Interlocked.Exchange(ref started, 1) != 0)
         {
@@ -99,7 +108,7 @@ internal class TailscaleTransport : INetworkTransport
             while (!token.IsCancellationRequested)
             {
                 var connection = await listener.AcceptAsync(token).ConfigureAwait(false);
-                _ = HandleClientAsync(connection);
+                _ = HandleAcceptedClientAsync(connection);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -113,34 +122,22 @@ internal class TailscaleTransport : INetworkTransport
         }
     }
 
-    internal async Task RunLocalAsync(CancellationToken token)
+    internal Task RunLocalAsync(CancellationToken token) =>
+        throw new InvalidOperationException("The localhost TP3 listener is disabled.");
+
+    private async Task HandleAcceptedClientAsync(Stream stream)
     {
-        var listener = new TcpListener(IPAddress.Loopback, port);
-        listener.Start();
-        LocalEndpoint = (IPEndPoint)listener.LocalEndpoint;
-        logger.LogInformation("Local TP3 listener started on {Endpoint}", LocalEndpoint);
         try
         {
-            while (!token.IsCancellationRequested)
-            {
-                var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
-                _ = HandleLocalClientAsync(client);
-            }
+            await HandleClientAsync(stream).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            logger.LogInformation("Local TP3 listener stopped.");
         }
-        finally
+        catch (Exception ex)
         {
-            listener.Stop();
+            logger.LogWarning(ex, "Tailscale authentication or session failed.");
         }
-    }
-
-    private async Task HandleLocalClientAsync(TcpClient client)
-    {
-        using (client)
-            await HandleClientAsync(client.GetStream()).ConfigureAwait(false);
     }
 
     internal async Task HandleClientAsync(Stream stream)
@@ -148,15 +145,33 @@ internal class TailscaleTransport : INetworkTransport
         var token = cancellation.Token;
         await using (stream.ConfigureAwait(false))
         {
-            var session = new TailscaleSession(stream, transport!, this);
+            var pgp = identity ?? throw new InvalidOperationException("A PGP identity is required.");
+            using var connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var authentication = await PeerHandshake.AcceptAsync(stream, pgp, pgp.PublicKey,
+                pgp.PeerApprovals, connectionCancellation.Token).ConfigureAwait(false);
+            if (authentication.Session is null || authentication.GrantId is null || authentication.Template is null)
+                return;
+            using var channel = new SignedPeerChannel(stream, authentication.Session);
+            var root = authentication.Template switch
+            {
+                PeerTemplate.Min => RestrictedNamespace.CreateMin(),
+                PeerTemplate.ReadOnly => RestrictedNamespace.CreateReadOnly(pgp.PublicKey),
+                _ => throw new InvalidDataException("Unsupported peer template.")
+            };
+            var session = new TailscaleSession(channel, transport!, this, root, pgp.PeerApprovals,
+                authentication.Fingerprint, authentication.GrantId.Value, authentication.Template.Value);
             var registered = false;
+            Task? monitor = null;
             try
             {
                 transport!.NewUserNetworkConnection(session);
                 registered = true;
-                while (!token.IsCancellationRequested)
+                monitor = MonitorAccessAsync(session, connectionCancellation, channel);
+                while (!connectionCancellation.IsCancellationRequested)
                 {
-                    var message = await TP3Serializer.ReadMessageAsync(stream, token).ConfigureAwait(false);
+                    var message = await channel.ReadAsync(connectionCancellation.Token).ConfigureAwait(false);
+                    if (!session.IsAccessAllowed)
+                        break;
                     await transport.Route(session, message).ConfigureAwait(false);
                 }
             }
@@ -164,7 +179,7 @@ internal class TailscaleTransport : INetworkTransport
             {
                 // The peer closed the connection.
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested)
             {
             }
             catch (IOException ex) when (token.IsCancellationRequested)
@@ -185,9 +200,39 @@ internal class TailscaleTransport : INetworkTransport
             }
             finally
             {
+                connectionCancellation.Cancel();
+                if (monitor is not null)
+                    await monitor.ConfigureAwait(false);
                 if (registered)
                     transport!.CloseConnection(session);
             }
+        }
+    }
+
+    private async Task MonitorAccessAsync(TailscaleSession session, CancellationTokenSource cancellationSource,
+        SignedPeerChannel channel)
+    {
+        try
+        {
+            while (!cancellationSource.IsCancellationRequested)
+            {
+                if (!session.IsAccessAllowed)
+                {
+                    cancellationSource.Cancel();
+                    channel.Dispose();
+                    return;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationSource.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationSource.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Unable to verify peer approval; closing connection.");
+            cancellationSource.Cancel();
+            channel.Dispose();
         }
     }
 
@@ -198,16 +243,9 @@ internal class TailscaleTransport : INetworkTransport
             throw new InvalidOperationException("Invalid session type for Tailscale transport.");
         }
 
-        var payload = TP3Serializer.SerializeBytes(message);
-        await tailscaleSession.WriteLock.WaitAsync(cancellation.Token).ConfigureAwait(false);
-        try
-        {
-            await tailscaleSession.Stream.WriteAsync(payload, cancellation.Token).ConfigureAwait(false);
-        }
-        finally
-        {
-            tailscaleSession.WriteLock.Release();
-        }
+        if (!tailscaleSession.IsAccessAllowed)
+            throw new UnauthorizedAccessException("Peer access has been revoked.");
+        await tailscaleSession.Channel.WriteAsync(message, cancellation.Token).ConfigureAwait(false);
     }
 
     public void Stop()
@@ -222,17 +260,30 @@ internal class TailscaleTransport : INetworkTransport
         Stop();
     }
 
-    private sealed class TailscaleSession : INetworkPipe
+    private sealed class TailscaleSession : IRestrictedPeerPipe
     {
-        public TailscaleSession(Stream stream, ITP3Transport transport, INetworkTransport networkTransport)
+        private readonly PeerApprovalRegistry registry;
+        private readonly string fingerprint;
+        private readonly Guid grantId;
+        private readonly PeerTemplate template;
+
+        public TailscaleSession(SignedPeerChannel channel, ITP3Transport transport, INetworkTransport networkTransport,
+            INode root, PeerApprovalRegistry registry, string fingerprint, Guid grantId, PeerTemplate template)
         {
-            Stream = stream;
+            Channel = channel;
             TP3Transport = transport;
             Transport = networkTransport;
+            RestrictedRoot = root;
+            this.registry = registry;
+            this.fingerprint = fingerprint;
+            this.grantId = grantId;
+            this.template = template;
         }
 
-        public Stream Stream { get; }
-        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+        public SignedPeerChannel Channel { get; }
+        public INode RestrictedRoot { get; }
+        public bool IsAccessAllowed => registry.List().Any(peer => peer.Fingerprint == fingerprint &&
+            peer.Status == PeerApprovalStatus.Approved && peer.GrantId == grantId && peer.Template == template);
         public INetworkTransport Transport { get; }
         public ITP3Transport TP3Transport { get; }
         public string AgentID { get; } = Guid.NewGuid().ToString("N");

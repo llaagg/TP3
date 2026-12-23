@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using Microsoft.Extensions.Logging;
+using TP3.Service.Pgp;
 
 namespace TP3.CLI;
 
@@ -39,6 +40,7 @@ public static partial class CLI
             ShellCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, logLevel), // terminal
             ProfileCommand(profiles, hostOption, ipcPortOption),
             CompletionCommand(),
+            IdentityCommand(),
         };
         rootCommand.AddGlobalOption(ipcPortOption);
         rootCommand.AddGlobalOption(hostOption);
@@ -51,6 +53,18 @@ public static partial class CLI
         });
 
         return rootCommand.InvokeAsync(args);
+    }
+
+    private static Command IdentityCommand()
+    {
+        var command = new Command("identity", "Show the local PGP identity fingerprint");
+        command.SetHandler(async () =>
+        {
+            using var identity = new PgpService(PgpClientAuthenticator.IdentityDirectoryFromEnvironment());
+            await identity.EnsureInitializedAsync();
+            Console.WriteLine(PeerApprovalRegistry.GetFingerprint(identity.PublicKey));
+        });
+        return command;
     }
 
     private static Command CompletionCommand()

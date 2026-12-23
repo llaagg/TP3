@@ -18,7 +18,7 @@ public static partial class CLI
         }
 
         logger.LogInformation("Connecting to TP3 server at {Host}:{Port}", host, ipcPort);
-        var ipcClient = new TP3Client(ipcPort, logger, waitForServer, host);
+        var ipcClient = CreateAuthenticatedClient(ipcPort, logger, waitForServer, host);
         await ipcClient.ConnectAsync();
         try
         {

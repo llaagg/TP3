@@ -129,47 +129,9 @@ public class CliProfileTests
             args.AddRange(["--wait-for-server", "3"]);
             if (command == "run") args.AddRange(["--", "--profile", "argument"]);
 
-            var protocol = A.Fake<ITP3Transport>();
-            using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 1234);
-            await transport.Init(protocol);
-            string? commandInput = null;
-            A.CallTo(() => protocol.Route(A<INetworkPipe>._, A<TP3Message>._))
-                .ReturnsLazily((INetworkPipe session, TP3Message request) =>
-                {
-                    var response = new TP3Message { Tag = request.Tag };
-                    switch (request.PayloadCase)
-                    {
-                        case TP3Message.PayloadOneofCase.AttachRequest:
-                            response.AttachResponse = new TP3AttachResponse();
-                            break;
-                        case TP3Message.PayloadOneofCase.WalkRequest:
-                            response.Tag = request.WalkRequest.NewTag;
-                            response.WalkResponse = new TP3WalkResponse();
-                            response.WalkResponse.Infos.Add(new NodeInfo { NodeType = NodeType.File });
-                            break;
-                        case TP3Message.PayloadOneofCase.OpenRequest:
-                            response.OpenResponse = new TP3OpenResponse { Info = new NodeInfo { NodeType = command == "list" ? NodeType.Directory : NodeType.File } };
-                            break;
-                        case TP3Message.PayloadOneofCase.ReadRequest:
-                            response.ReadResponse = new TP3ReadResponse { Data = ByteString.Empty };
-                            break;
-                        case TP3Message.PayloadOneofCase.WriteRequest:
-                            commandInput = request.WriteRequest.Data.ToStringUtf8();
-                            response.WriteResponse = new TP3WriteResponse();
-                            break;
-                        default:
-                            throw new InvalidOperationException($"Unexpected request: {request.PayloadCase}");
-                    }
-                    return transport.Send(session, response);
-                });
-
             var cli = fixture.Run(args.ToArray());
-            using var server = await listener.AcceptTcpClientAsync(timeout.Token);
-            var handler = transport.HandleClientAsync(server.GetStream());
-            Assert.Equal(0, await cli.WaitAsync(timeout.Token));
-            await handler.WaitAsync(timeout.Token);
-            if (command == "run")
-                Assert.Equal("--profile argument" + Environment.NewLine, commandInput);
+            Assert.NotEqual(0, await cli.WaitAsync(timeout.Token));
+            Assert.False(listener.Pending());
             Assert.Equal(current, new ProfileStore(fixture.Path).Load().CurrentProfile);
         }
         finally

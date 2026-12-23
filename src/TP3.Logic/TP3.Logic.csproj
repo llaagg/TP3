@@ -7,6 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="..\TP3.Protocol\TP3.Protocol.csproj" />
     <ProjectReference Include="..\TP3.Service.FileSystem\TP3.Service.FileSystem.csproj" />
+    <InternalsVisibleTo Include="TP3.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
   <PropertyGroup>

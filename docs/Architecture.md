@@ -32,10 +32,12 @@ This layer enables consistent behavior across heterogeneous endpoints (PC, Andro
 by the PGP service. Its encryption/decryption helpers do not verify message
 integrity or sender signatures. Do not rely on them for secure messaging.
 
-Every `TP3Message` can carry a `signature`, regardless of its payload type.
-This is preparation for signing every network message: TP3 does **not** yet sign
-or verify messages, and rejects messages with a signature. Existing unsigned
-traffic remains unchanged and is not authenticated by this schema.
+The Tailscale listener authenticates PGP identities before `ATTACH`. The client
+pins the server's full fingerprint, then verifies a signed challenge echoing
+its fresh nonce and identity. The client's signed proof binds the server
+fingerprint and nonce to the fresh server-generated session ID. An unknown
+client gets no namespace until an administrator verifies and approves its key.
+Tailscale supplies connection confidentiality; TP3 signatures alone do not.
 
 The signature contains the exact serialized `TP3SigningContext` and a binary
 detached OpenPGP signature. The version 1 signature input is, in order:
@@ -50,15 +52,26 @@ The last part includes the tag, payload type and contents, and any unknown
 fields. Verification must use the original wire bytes, not a reserialized
 message, and reject malformed input or multiple signature fields.
 
-Before signed messages can be accepted, the implementation must define and
-enforce trusted signer keys, session establishment and signature algorithm
-policy. Version 1 context must identify the signer by its full OpenPGP key
-fingerprint, a securely established session, message direction and a per-direction
-sequence number. Receivers must verify the signature against the trusted key,
-match the session and direction, and reject replayed sequence numbers before
-processing a message. Signature enforcement and any transition
-away from unsigned clients require explicit configuration or negotiation to
-prevent downgrade.
+Version 1 includes the full OpenPGP fingerprint, session ID, direction and
+per-direction sequence number. The signed-session implementation accepts
+RSA keys of at least 2048 bits and SHA-256 detached signatures; it rejects
+unsigned, invalid, out-of-order and replayed messages. Approval changes
+invalidate the session's grant and active connections are closed.
+
+An approved connection receives an isolated root: `min` provides only
+`/status`; `ro` additionally provides `/services/pgp/state/public-key`.
+Neither template exposes commands or writes. The shared startup bindings,
+filesystem and namespace-management commands are not exposed through these
+templates. Agent-local service calls remain trusted and use the shared tree.
+
+The standalone server's `access list`, `access approve <fingerprint> min|ro`,
+`access template <fingerprint> min|ro`, `access reject <fingerprint>`, and
+`access revoke <fingerprint>` commands manage the local registry. Add
+`--boot-file <path>` to select a host configuration directory. Registry files are under
+`config/peer-access`: protect them from unauthorized modification, including
+through the filesystem and WebDAV services. Equivalent peer-management
+commands are in the shared `/services/pgp/control` tree; the restricted
+templates do not expose them, but the existing WebDAV service does.
 
 ## Resource Model
 
@@ -122,23 +135,19 @@ mnemonic can recreate the private key. Existing identities in the previous
 format must be manually replaced; doing so creates a different key.
 On Unix the identity file is created owner-readable and owner-writable only;
 on Windows it inherits the directory ACL. In particular,
-the filesystem service exposes the config directory to TP3 clients: only enable
-this service where access to the config directory is trusted. The signing
-interface does not establish trust in public keys, and signed TP3 messages
-are not yet supported.
+the filesystem and WebDAV services can expose the config directory to local
+users and processes. Protect both paths: exposure of the mnemonic permits
+impersonation and modification of the peer registry permits unauthorized access.
 
 The standalone server enables Tailscale by default on port 5000; set `port`
 in `config/tail-scale-service/settings.conf` to change it or comment out
-`service tailscale` to disable it. To enable IPC, uncomment `service ipc`;
-its default port is 5001 and can be changed in `config/ipc-service/settings.conf`.
-Restart after changing service settings.
-Tailscale may require authentication and exposes a listener to the tailnet.
-Its `/config/tail-scale-service/settings.conf` file defaults to `localhost=false`.
-Set `localhost=true` and restart to also listen on `127.0.0.1` using the Tailscale port. This
-local TCP listener is not Tailscale-authenticated; local processes can connect.
-Existing boot files are unchanged: if `service attached` is enabled, it remains
-a separate listener and may conflict with the localhost listener on the same port.
-Disable it in the boot file when using the Tailscale-managed localhost listener.
+`service tailscale` to disable it. The PGP service must also be enabled.
+`localhost` must be `false`. The old attached and IPC listeners are disabled;
+remove those entries from existing boot files. The MAUI host does not currently
+provide a Tailscale-only listener, so its network listener remains disabled.
+Network clients currently require Linux: their sockets bind to a Tailscale
+interface and verify that binding before transmitting TP3 data. Other client
+platforms fail closed until their interface binding is implemented.
 
 Both hosts initialize enabled services and then execute the config directory's
 `init` script before starting them. If missing, an empty example script is created.
@@ -162,12 +171,11 @@ optional whitespace and its text input; lines starting with `#` are comments.
 bind /services/filesystem/state /fs
 ```
 
-Enabled services remain available at `/services`; the bind gives the same node another
-path. Startup bindings form a shared base view for connections and live only for
-the current agent. Each network connection has its own in-memory binding overlay;
-the bind command changes that connection's overlay, shared by its handles but not
-other connections. The overlay is discarded on disconnect and is not restored on
-reconnect. Agent-local calls and the init script modify the shared base view.
+Enabled services remain available in the agent's shared `/services` tree; the
+bind gives the same node another path. Startup bindings live only for the current
+agent. Agent-local calls and the init script modify that shared view. Authenticated
+network clients instead receive the separate `min` or `ro` template tree and
+cannot invoke `bind` or see shared startup bindings.
 The bind command accepts absolute source and destination paths. Use double-quoted
 paths when they contain spaces, for example `bind "/source with spaces" /target`.
 Inside quotes, use `\"` and `\\` for quotes and backslashes, `\n`, `\r`, `\t`,
@@ -193,20 +201,23 @@ and its commands must not depend on disabled services.
 To attach a remote server at startup, add for example:
 
 ```text
-/services/remotes/control/attach tcp 127.0.0.1 5000
+/services/remotes/control/attach tcp REMOTE_TAILSCALE_NAME 5000
 ```
 
 The connection appears under `/services/remotes/state/<host>:<port>/root`.
 The attach command reports connection failures as `NOK` and init continues;
 connection and handshake share a 10-second timeout. There is no automatic retry,
 and subsequent commands that depend on a failed attachment can still stop init.
-Replaying init attaches again.
+Replaying init attaches again. Set `TP3_SERVER_FINGERPRINT` and optionally
+`TP3_IDENTITY_DIR` in the server process environment for outbound remote
+connections. The fingerprint must match that remote server.
 
 Anyone able to access the filesystem service can modify host files writable by the
 server process, and anyone able to write config or invoke init can cause TP3
-commands to execute, including on restart. The TCP server has no authentication;
-restrict access to a trusted, protected network and protect host files. Shared
-startup bindings and connection-local bindings may expose host or remote resources. If the executable directory is
+commands to execute, including on restart. WebDAV is separately unauthenticated
+and is not restricted by TP3 peer templates. Protect host files and local
+access. Shared startup bindings may expose host or remote resources to trusted
+in-process services. If the executable directory is
 not writable, provide a writable `--boot-file` path.
 
 ## Mobile SMS
@@ -244,11 +255,9 @@ permissions, read `/services/mobile/control/authorize-sim-cards` while the app
 is open. Without phone-number permission, reading `number` fails. SIMs without
 an assigned logical slot cannot be listed or selected.
 
-The TCP server
-listens on all interfaces without authentication: after permission is granted,
-network clients can send SMS without further approval. Only run it on a
-trusted, protected network. Once SIM permissions are granted, those clients can
-also read the exposed SIM information, including phone numbers.
+The MAUI network listener is currently disabled; these commands remain
+available to trusted in-process services and may be exposed by WebDAV. The
+`min` and `ro` network templates do not expose SMS or SIM information.
 
 ## Protocol Concepts
 

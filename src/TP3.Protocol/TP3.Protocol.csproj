@@ -11,5 +11,6 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="TP3.Tests" />
   </ItemGroup>
 </Project>

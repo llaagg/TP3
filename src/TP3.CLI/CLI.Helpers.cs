@@ -3,11 +3,15 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using TP3.Messages;
 using TP3.Protocol.Client;
+using TP3.Service.Pgp;
 
 namespace TP3.CLI;
 
 public static partial class CLI
 {
+    private static TP3Client CreateAuthenticatedClient(int port, ITP3Logger logger, int timeout, string host) =>
+        new(port, logger, timeout, host, PgpClientAuthenticator.FromEnvironment());
+
     public static ITP3Logger InitilizeLogger(LogLevel logLevel)
     {
         var loggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(builder =>

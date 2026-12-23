@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using TP3.Messages;
+using TP3.Service.Pgp;
 
 public delegate void StatusChangedEventHandler(object sender, StatusChangedEventArgs e);
 
@@ -28,7 +29,8 @@ public class TP3ClientWrapper
     {
         this.logger = logger;
 
-        ipcClient = new TP3.Protocol.Client.TP3Client(port, logger, host: host);
+        ipcClient = new TP3.Protocol.Client.TP3Client(port, logger, host: host,
+            authenticator: PgpClientAuthenticator.FromEnvironment());
         
         // get hostname and user name
         var hostname = Environment.MachineName;

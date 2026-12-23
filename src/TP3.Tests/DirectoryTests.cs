@@ -71,7 +71,7 @@ namespace TP3.Tests.Protocol
                 })
                 .Returns(Task.CompletedTask);
 
-            var fakeNetworkPie = A.Fake<INetworkPipe>();
+            var fakeNetworkPie = A.Fake<INetworkPipe>(options => options.Implements<TP3.Agent.Logic.Agent.IInProcessPipe>());
             A.CallTo(() => fakeNetworkPie.TP3Transport).Returns(fakeTp3Trasnport);
 
 

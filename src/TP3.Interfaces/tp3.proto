@@ -34,6 +34,10 @@ message TP3Message {
         TP3ClunkRequest clunkRequest = 20;
         TP3ClunkResponse clunkResponse = 21;
         TP3Error error = 22;
+        TP3AuthHello authHello = 30;
+        TP3AuthChallenge authChallenge = 31;
+        TP3AuthProof authProof = 32;
+        TP3AuthResult authResult = 33;
     }
 }
 
@@ -110,4 +114,25 @@ message TP3ClunkResponse {
 message TP3Error {
     string message = 1;
     repeated string args = 2;
+}
+
+message TP3AuthHello {
+    string publicKey = 1;
+    bytes nonce = 2;
+}
+
+message TP3AuthChallenge {
+    string publicKey = 1;
+    bytes nonce = 2;
+    bytes clientFingerprint = 3;
+}
+
+message TP3AuthProof {
+    bytes nonce = 1;
+    bytes serverFingerprint = 2;
+}
+
+message TP3AuthResult {
+    bool approved = 1;
+    string template = 2;
 }

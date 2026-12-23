@@ -20,7 +20,7 @@ public static partial class CLI
         logger.LogInformation("Starting terminal session with TP3 server at {Host}:{Port}", host, ipcPort);
 
         // attaching to the IPC server
-        var ipcClient = new TP3Client(ipcPort, logger, bePatientAndWaitForServer, host);
+        var ipcClient = CreateAuthenticatedClient(ipcPort, logger, bePatientAndWaitForServer, host);
         await ipcClient.ConnectAsync();
 
         var attachResponse = await ipcClient.Attach(logger);

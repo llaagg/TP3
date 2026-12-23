@@ -324,7 +324,7 @@ public class InitServiceTests
         using var configuration = new TestConfiguration();
         var init = new InitService(Boot.Run(configuration.BootPath));
         var example = new ExampleService();
-        using var agent = new Tp3Agent(services: [init, example]);
+        using var agent = new Tp3Agent(services: [init, example, new NameSpacesService()]);
         await agent.Init();
         await File.WriteAllTextAsync(configuration.BootPath,
             "bind /services/example/control/record /bin/record\n/bin/record hello");
@@ -382,16 +382,12 @@ public class InitServiceTests
         Assert.Contains("shared namespace", await RunCommand(bind, "meta-get", "Description control bind"));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task InitRunsRemoteAttachAndContinuesAfterReportedFailure(bool accepted)
+    [Fact]
+    public async Task InitRejectsNonTailscaleRemoteAndContinues()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var server = RespondToAttach(listener, accepted, timeout.Token);
         using var configuration = new TestConfiguration();
         var remotes = new RemotesService(A.Fake<ITP3Logger>());
         try
@@ -405,36 +401,11 @@ public class InitServiceTests
             using var output = new StringWriter();
             await init.RunInit(output);
 
-            Assert.Contains(accepted ? "OK" : "NOK: Failed to connect: rejected", output.ToString());
-            Assert.Equal(accepted ? 1 : 0, remotes.State.Children!.Count());
+            Assert.Contains("NOK: Failed to connect:", output.ToString());
+            Assert.Contains("Tailscale", output.ToString());
+            Assert.Empty(remotes.State.Children!);
             Assert.Equal(new[] { "continued" }, example.Inputs);
             remotes.Dispose();
-            await server;
-        }
-        finally
-        {
-            listener.Stop();
-        }
-    }
-
-    [Fact]
-    public async Task RemoteAttachTimesOutWhenServerDoesNotRespond()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        try
-        {
-            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            var remotes = new RemotesService(A.Fake<ITP3Logger>());
-            var elapsed = System.Diagnostics.Stopwatch.StartNew();
-            var attach = remotes.AttachTcpRemote("127.0.0.1", port);
-            using var client = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            var result = await attach.WaitAsync(TimeSpan.FromSeconds(15));
-
-            Assert.False(result.Success);
-            Assert.Contains("timed out after 10 seconds", result.Message);
-            Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(15));
-            Assert.Empty(remotes.State.Children!);
         }
         finally
         {
@@ -479,28 +450,6 @@ public class InitServiceTests
         public string BootPath => Path.Combine(Root, "init");
         public TestConfiguration() => Directory.CreateDirectory(Root);
         public void Dispose() => Directory.Delete(Root, recursive: true);
-    }
-
-    private static async Task RespondToAttach(TcpListener listener, bool accepted, CancellationToken cancellationToken)
-    {
-        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
-        await using var stream = client.GetStream();
-        var request = await TP3Serializer.ReadMessageAsync(stream, cancellationToken);
-        var response = new TP3Message { Tag = request.Tag };
-        if (accepted)
-            response.AttachResponse = new TP3AttachResponse();
-        else
-            response.Error = new TP3Error { Message = "rejected" };
-        await stream.WriteAsync(TP3Serializer.SerializeBytes(response), cancellationToken);
-        if (accepted)
-        {
-            var clunk = await TP3Serializer.ReadMessageAsync(stream, cancellationToken);
-            await stream.WriteAsync(TP3Serializer.SerializeBytes(new TP3Message
-            {
-                Tag = clunk.Tag,
-                ClunkResponse = new TP3ClunkResponse()
-            }), cancellationToken);
-        }
     }
 
     private sealed class ExampleService : BaseDirectoryNode, IService
