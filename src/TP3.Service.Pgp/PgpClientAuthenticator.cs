@@ -3,8 +3,29 @@ using TP3.Messages;
 
 namespace TP3.Service.Pgp;
 
-public sealed class PgpClientAuthenticator(string identityDirectory, string serverFingerprint) : IClientAuthenticator
+public sealed class PgpClientAuthenticator : IClientAuthenticator
 {
+    private readonly string identityDirectory;
+    private readonly Func<string, CancellationToken, Task<bool>> confirmServerFingerprint;
+
+    public PgpClientAuthenticator(string identityDirectory, string serverFingerprint)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverFingerprint);
+        this.identityDirectory = identityDirectory;
+        confirmServerFingerprint = (fingerprint, _) =>
+        {
+            if (!fingerprint.Equals(serverFingerprint, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Server fingerprint does not match the pinned fingerprint.");
+            return Task.FromResult(true);
+        };
+    }
+
+    public PgpClientAuthenticator(string identityDirectory, Func<string, CancellationToken, Task<bool>> confirmServerFingerprint)
+    {
+        ArgumentNullException.ThrowIfNull(confirmServerFingerprint);
+        this.identityDirectory = identityDirectory;
+        this.confirmServerFingerprint = confirmServerFingerprint;
+    }
     public static string IdentityDirectoryFromEnvironment()
     {
         var directory = Environment.GetEnvironmentVariable("TP3_IDENTITY_DIR");
@@ -22,7 +43,7 @@ public sealed class PgpClientAuthenticator(string identityDirectory, string serv
         try
         {
             await identity.EnsureInitializedAsync();
-            var result = await PeerHandshake.ConnectAsync(stream, identity, identity.PublicKey, serverFingerprint, cancellationToken);
+            var result = await PeerHandshake.ConnectAsync(stream, identity, identity.PublicKey, confirmServerFingerprint, cancellationToken);
             if (result.Session is null)
                 throw new UnauthorizedAccessException(
                     $"Peer is not approved. Add fingerprint {PeerApprovalRegistry.GetFingerprint(identity.PublicKey)} to the server's peers.conf and restart.");

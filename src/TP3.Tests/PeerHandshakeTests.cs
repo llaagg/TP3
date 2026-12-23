@@ -16,6 +16,40 @@ public sealed class PeerHandshakeTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"tp3-handshake-tests-{Guid.NewGuid():N}");
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FingerprintConfirmationGatesClientProof(bool approve)
+    {
+        using var client = new PgpService(Path.Combine(directory, "client"));
+        using var server = new PgpService(Path.Combine(directory, "server"));
+        await client.EnsureInitializedAsync();
+        await server.EnsureInitializedAsync();
+        var registry = PeerApprovalRegistry.Parse($"{PeerApprovalRegistry.GetFingerprint(client.PublicKey)} ro");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var clientSocket = new TcpClient();
+        await clientSocket.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+        using var serverSocket = await listener.AcceptTcpClientAsync();
+        var serverTask = PeerHandshake.AcceptAsync(serverSocket.GetStream(), server, server.PublicKey, registry);
+        var clientTask = PeerHandshake.ConnectAsync(clientSocket.GetStream(), client, client.PublicKey, (fingerprint, _) =>
+        {
+            Assert.Equal(PeerApprovalRegistry.GetFingerprint(server.PublicKey), fingerprint);
+            return Task.FromResult(approve);
+        });
+        if (approve)
+        {
+            Assert.NotNull((await clientTask).Session);
+            Assert.NotNull((await serverTask).Session);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => clientTask);
+            clientSocket.Close();
+            await Assert.ThrowsAsync<EndOfStreamException>(() => serverTask);
+        }
+    }
+
     [Fact]
     public async Task UnknownPeerNeedsApprovalBeforeAuthenticatedTraffic()
     {

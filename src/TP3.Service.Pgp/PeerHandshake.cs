@@ -15,6 +15,7 @@ public static class PeerHandshake
     private const int MaxPacketLength = 1024 * 1024;
     private static readonly byte[] Header = "TP30"u8.ToArray();
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ConfirmationTimeout = TimeSpan.FromMinutes(2);
 
     public static async Task<PeerHandshakeResult> AcceptAsync(Stream stream, ICryptography identity,
         string publicKey, PeerApprovalRegistry registry, CancellationToken cancellationToken = default)
@@ -46,6 +47,7 @@ public static class PeerHandshake
         };
         await WritePacket(stream, session.Sign(challenge), token);
 
+        timeout.CancelAfter(ConfirmationTimeout);
         var proof = session.Verify(await ReadPacket(stream, token));
         if (proof.PayloadCase != TP3Message.PayloadOneofCase.AuthProof || proof.Tag.Length != 0 ||
             !proof.AuthProof.Nonce.Equals(hello.AuthHello.Nonce) ||
@@ -69,9 +71,22 @@ public static class PeerHandshake
     public static async Task<PeerHandshakeResult> ConnectAsync(Stream stream, ICryptography identity,
         string publicKey, string pinnedServerFingerprint, CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pinnedServerFingerprint);
+        return await ConnectAsync(stream, identity, publicKey, (fingerprint, _) =>
+        {
+            if (!fingerprint.Equals(pinnedServerFingerprint, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Server fingerprint does not match the pinned fingerprint.");
+            return Task.FromResult(true);
+        }, cancellationToken);
+    }
+
+    public static async Task<PeerHandshakeResult> ConnectAsync(Stream stream, ICryptography identity,
+        string publicKey, Func<string, CancellationToken, Task<bool>> confirmServerFingerprint,
+        CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(identity);
-        ArgumentException.ThrowIfNullOrWhiteSpace(pinnedServerFingerprint);
+        ArgumentNullException.ThrowIfNull(confirmServerFingerprint);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
         var token = timeout.Token;
@@ -91,8 +106,6 @@ public static class PeerHandshake
             throw new InvalidDataException("Expected an authentication challenge.");
         var serverKey = unverified.AuthChallenge.PublicKey;
         var serverFingerprint = PeerApprovalRegistry.GetFingerprint(serverKey);
-        if (!serverFingerprint.Equals(pinnedServerFingerprint, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Server fingerprint does not match the pinned fingerprint.");
         var session = new SignedPeerSession(identity, context.SessionId.Span,
             publicKey, serverKey, TP3MessageDirection.Request);
         var challenge = session.Verify(rawChallenge);
@@ -100,6 +113,10 @@ public static class PeerHandshake
             !challenge.AuthChallenge.ClientFingerprint.Span.SequenceEqual(Convert.FromHexString(ownFingerprint)))
             throw new InvalidDataException("Invalid authentication challenge.");
 
+        timeout.CancelAfter(ConfirmationTimeout);
+        if (!await confirmServerFingerprint(serverFingerprint, token))
+            throw new UnauthorizedAccessException("Server fingerprint was not approved.");
+        timeout.CancelAfter(Timeout);
         var proof = new TP3Message
         {
             AuthProof = new TP3AuthProof

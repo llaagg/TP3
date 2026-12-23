@@ -97,7 +97,7 @@ _tp3_complete()
         [[ $command == list || $command == ls ]] && candidates+=(--enable-emoted -e)
         [[ $command == completion ]] && candidates+=(--type)
     elif [[ -z $command ]]; then
-        candidates=(list ls read run shell profile completion)
+        candidates=(list ls read run shell profile completion identity)
     elif [[ $command == profile && -z $subcommand ]]; then
         candidates=(set use list remove)
     elif [[ ( $command == list || $command == ls || $command == read || $command == run ) && $positional == 0 ]]; then
@@ -110,7 +110,7 @@ _tp3_complete()
         fi
 
         # Completion is interactive, so do not inherit a potentially long wait.
-        output=$("${COMP_WORDS[0]}" "${connection[@]}" --wait-for-server 1 list --enable-emoted false "${directory:-/}") || return 1
+        output=$("${COMP_WORDS[0]}" "${connection[@]}" --wait-for-server 1 list --enable-emoted false "${directory:-/}" </dev/null) || return 1
         while IFS= read -r name; do
             if [[ -n $name && $name == "$prefix"* ]]; then
                 candidate=$directory$name

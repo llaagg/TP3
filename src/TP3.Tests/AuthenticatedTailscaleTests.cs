@@ -5,6 +5,7 @@ using System.Text;
 using FakeItEasy;
 using TP3.Agent.Logic.Agent;
 using TP3.Agent.Logic.Protocol;
+using TP3.CLI;
 using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol.Client;
@@ -139,8 +140,14 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         await agent.AddTransport(transport);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var authenticator = new PgpClientAuthenticator(clientDirectory,
-            PeerApprovalRegistry.GetFingerprint(serverIdentity.PublicKey));
+        var knownHosts = new KnownHosts(clientDirectory);
+        var confirmations = 0;
+        var authenticator = new PgpClientAuthenticator(clientDirectory, (fingerprint, token) =>
+            knownHosts.ConfirmAsync("test-host", fingerprint, _ =>
+            {
+                confirmations++;
+                return Task.FromResult(true);
+            }, token));
         var client = new TP3Client(((IPEndPoint)listener.LocalEndpoint).Port, null, 5,
             "127.0.0.1", authenticator, _ => { }, _ => { }, _ => { });
         var connect = client.ConnectAsync();
@@ -171,6 +178,13 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         Assert.Equal("online\n", response!.ReadResponse.Data.ToStringUtf8());
         await client.DisconnectAsync();
         await handler.WaitAsync(TimeSpan.FromSeconds(5));
+        var reconnect = client.ConnectAsync();
+        using var secondSocket = await listener.AcceptTcpClientAsync();
+        var secondHandler = transport.HandleClientAsync(secondSocket.GetStream());
+        await reconnect;
+        Assert.Equal(1, confirmations);
+        await client.DisconnectAsync();
+        await secondHandler.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]

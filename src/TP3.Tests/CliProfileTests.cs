@@ -14,6 +14,75 @@ namespace TP3.Tests;
 public class CliProfileTests
 {
     [Theory]
+    [InlineData("", true)]
+    [InlineData("Y", true)]
+    [InlineData("yes", true)]
+    [InlineData("n", false)]
+    [InlineData("cancel", false)]
+    public async Task FingerprintPromptAcceptsOnlyConfirmation(string answer, bool expected)
+    {
+        using var output = new StringWriter();
+        var accepted = await TP3.CLI.CLI.ConfirmServerFingerprintAsync("server", 5000,
+            new string('A', 40), new StringReader(answer + "\n"), output, false, CancellationToken.None);
+        Assert.Equal(expected, accepted);
+        Assert.Contains(new string('A', 40), output.ToString());
+    }
+
+    [Fact]
+    public async Task KnownHostsStoresConfirmedHostAndRejectsChanges()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-known-hosts-{Guid.NewGuid():N}");
+        try
+        {
+            var hosts = new KnownHosts(directory);
+            var calls = 0;
+            Task<bool> Approve(CancellationToken _) { calls++; return Task.FromResult(true); }
+            Assert.True(await hosts.ConfirmAsync("Server.Example", new string('A', 40), Approve, CancellationToken.None));
+            Assert.True(await new KnownHosts(directory).ConfirmAsync("server.example", new string('A', 40), Approve, CancellationToken.None));
+            Assert.Equal(1, calls);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                hosts.ConfirmAsync("server.example", new string('B', 40), Approve, CancellationToken.None));
+            Assert.Equal(1, calls);
+            Assert.False(await hosts.ConfirmAsync("other", new string('B', 40), _ => Task.FromResult(false), CancellationToken.None));
+            Assert.True(await hosts.ConfirmAsync("other", new string('B', 40), Approve, CancellationToken.None));
+            Assert.True(await hosts.ConfirmAsync("server.example", new string('A', 40), Approve, CancellationToken.None));
+            Assert.Equal(2, calls);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FingerprintPromptRejectsRedirectedInputAndEndOfInput()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TP3.CLI.CLI.ConfirmServerFingerprintAsync(
+            "host", 5000, new string('A', 40), new StringReader("y"), TextWriter.Null, true, CancellationToken.None));
+        Assert.False(await TP3.CLI.CLI.ConfirmServerFingerprintAsync(
+            "host", 5000, new string('A', 40), new StringReader(""), TextWriter.Null, false, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CorruptKnownHostsFailsWithoutPromptOrOverwrite()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-known-hosts-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "known-hosts.json");
+        const string invalid = "{\"server\":\"BAD\"}";
+        try
+        {
+            await File.WriteAllTextAsync(path, invalid);
+            var hosts = new KnownHosts(directory);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                hosts.ConfirmAsync("server", new string('A', 40), _ => throw new Exception("Unexpected prompt"), CancellationToken.None));
+            Assert.Equal(invalid, await File.ReadAllTextAsync(path));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("completion")]
     public async Task CompletionCommandPrintsBashScript(string command)
     {
@@ -23,6 +92,29 @@ public class CliProfileTests
         Assert.Contains("_tp3_complete()", output);
         Assert.Contains("complete -F _tp3_complete tp3", output);
         Assert.DoesNotContain("complete -F _tp3_complete tp3 TP3.CLI", output);
+    }
+
+    [Fact]
+    public async Task BashCompletesIdentityCommand()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var start = new ProcessStartInfo("bash")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("source <(dotnet \"$1\" completion --type bash); COMP_WORDS=(tp3 id); COMP_CWORD=1; _tp3_complete; printf '%s\\n' \"${COMPREPLY[@]}\"");
+        start.ArgumentList.Add("bash");
+        start.ArgumentList.Add(typeof(TP3.CLI.CLI).Assembly.Location);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Failed to start Bash.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+        Assert.Equal("", await error);
+        Assert.Equal("identity\n", await output);
     }
 
     [Theory]

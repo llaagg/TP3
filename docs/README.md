@@ -228,8 +228,19 @@ containing the selected `--boot-file`.
 
 The server fingerprint is available locally at
 `/services/pgp/state/fingerprint` to trusted in-process callers (and through
-local WebDAV if enabled). Verify it through a trusted channel and set
-`TP3_SERVER_FINGERPRINT` on the client before connecting.
+local WebDAV if enabled). On the CLI's first connection to a hostname, verify
+the displayed fingerprint through a trusted channel, then confirm `[Y/n]`.
+The CLI stores the approved fingerprint by hostname in `known-hosts.json`
+under the client identity directory. Later connections check it without
+prompting; a changed fingerprint is rejected. After verifying an intentional
+server key change, remove the hostname's entry from that file and reconnect.
+Keep the file protected against unauthorized changes.
+
+For unattended CLI use, set `TP3_SERVER_FINGERPRINT` to a verified fingerprint.
+It must also match any saved fingerprint. Without a saved fingerprint or this
+environment variable, redirected input fails instead of accepting a prompt.
+The confirmation is bounded by the connection timeout (`--wait-for-server`,
+default 60 seconds) and the server's two-minute handshake limit.
 
 Protect `peers.conf` from unauthorized modification. The shared `/config` tree
 can also be exposed through unauthenticated local WebDAV; disable WebDAV if
@@ -242,7 +253,8 @@ closed because their Tailscale interface binding is not yet implemented.
 Connections also fail closed if the interface cannot be identified or bound.
 Client identity is stored under the local application data
 directory in `TP3/client`; set `TP3_IDENTITY_DIR` to use another directory.
-The GTK GUI and remote attachments use the same environment variables.
+The GTK GUI and remote attachments still require `TP3_SERVER_FINGERPRINT` and
+do not use the CLI's known-hosts file.
 Older clients cannot connect. Attached and IPC listeners are disabled; comment
 out `service attached` and `service ipc` in existing boot files, and keep
 `localhost=false` in Tailscale settings. Tailnet access remains subject to

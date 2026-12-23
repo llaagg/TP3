@@ -33,8 +33,10 @@ by the PGP service. Its encryption/decryption helpers do not verify message
 integrity or sender signatures. Do not rely on them for secure messaging.
 
 The Tailscale listener authenticates PGP identities before `ATTACH`. The client
-pins the server's full fingerprint, then verifies a signed challenge echoing
-its fresh nonce and identity. The client's signed proof binds the server
+verifies a signed challenge echoing its fresh nonce and identity and checks the
+server's full fingerprint against a pin. The CLI can ask the user to verify and
+save a new hostname's fingerprint; other clients require an explicit pin.
+The client's signed proof binds the server
 fingerprint and nonce to the fresh server-generated session ID. An unknown
 client gets no namespace unless its verified fingerprint is in `peers.conf`.
 Tailscale supplies connection confidentiality; TP3 signatures alone do not.
