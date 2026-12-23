@@ -303,8 +303,8 @@ require a restart. Set `automount=false` to serve WebDAV without mounting;
 mount failures prevent startup and are reported in the server logs.
 
 On Linux, Dolphin can also open `webdav://localhost:19080/` directly.
-The listener is local-only and unauthenticated, so other local users and
-processes can access the tree. It supports browsing, reading, and writing
+The listener only accepts loopback connections and is unauthenticated, so other
+local users and processes can access the tree. It supports browsing, reading, and writing
 existing nodes, but not creating or deleting files or directories.
 
 ## SQLite database service

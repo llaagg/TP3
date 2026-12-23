@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
+using System.Text;
 using FakeItEasy;
 using TP3.Interfaces;
 using TP3.Protocol.Base;
@@ -10,6 +12,28 @@ namespace TP3.Tests;
 
 public class WebDavServiceTests
 {
+    [Theory]
+    [InlineData("http://*:19080/")]
+    [InlineData("http://+:19080/")]
+    [InlineData("http://0.0.0.0:19080/")]
+    [InlineData("http://192.168.1.1:19080/")]
+    [InlineData("http://example.com:19080/")]
+    [InlineData("http://localhost.example.com:19080/")]
+    [InlineData("http://user@localhost:19080/")]
+    public void NonLocalListenerPrefixesAreRejected(string prefix)
+    {
+        Assert.Throws<ArgumentException>(() => new WebDavService(prefix));
+    }
+
+    [Theory]
+    [InlineData("http://localhost:19080/")]
+    [InlineData("http://127.0.0.1:19080/")]
+    [InlineData("http://[::1]:19080/")]
+    public void LoopbackListenerPrefixesAreAccepted(string prefix)
+    {
+        using var service = new WebDavService(prefix);
+    }
+
     [Fact]
     public async Task DisabledAutomountStillServesTheTree()
     {
@@ -33,6 +57,53 @@ public class WebDavServiceTests
             Assert.Equal((HttpStatusCode)207, response.StatusCode);
             A.CallTo(() => configuration.EnsureDefaultsAsync("webdav", A<IReadOnlyDictionary<string, string>>._))
                 .MustHaveHappenedOnceExactly();
+        }
+        finally
+        {
+            await service.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task NonLoopbackConnectionCannotAccessTheTree()
+    {
+        var address = NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(network => network.GetIPProperties().UnicastAddresses)
+            .Select(item => item.Address)
+            .FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip));
+        if (address is null)
+            return;
+
+        var reservation = new TcpListener(IPAddress.Loopback, 0);
+        reservation.Start();
+        var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        var configuration = A.Fake<IServiceConfiguration>();
+        A.CallTo(() => configuration.ReadTextAsync("webdav", "settings.conf")).Returns("automount=false");
+        var agent = A.Fake<IAgent>();
+        A.CallTo(() => agent.Configuration).Returns(configuration);
+        A.CallTo(() => agent.GetTrunk()).Returns(new BaseDirectoryNode("root"));
+        using var service = new WebDavService($"http://localhost:{port}/");
+        await service.Init(agent);
+        await service.Start();
+        try
+        {
+            using var client = new TcpClient();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await client.ConnectAsync(address, port, timeout.Token);
+            }
+            catch (SocketException)
+            {
+                return;
+            }
+            var stream = client.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"PROPFIND / HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"), timeout.Token);
+            using var reader = new StreamReader(stream);
+            var status = await reader.ReadLineAsync(timeout.Token);
+            Assert.True(status?.Contains(" 403 ") == true || status?.Contains(" 404 ") == true,
+                $"Unexpected response to non-loopback client: {status}");
         }
         finally
         {
