@@ -12,6 +12,7 @@ using TP3.Service.LLM;
 using TP3.Service.Remote;
 using TP3.Service.TailScale;
 using TP3.Service.Pgp;
+using TP3.Service.Incoming;
 using TP3.Service.WebDav;
 
 namespace TP3.CLI;
@@ -63,7 +64,7 @@ public static class ServerCommandLine
         var boot = BootServices.Load(bootFile,
         [
             ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
-            ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true),
+            ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true), ("incoming", true),
             ("webdav", true), ("name-spaces", true)
         ]);
         Boot.Run(boot.InitFile, logger, bindSelf: false);
@@ -82,12 +83,15 @@ public static class ServerCommandLine
             throw new InvalidOperationException("The attached and IPC listeners are disabled; use the Tailscale listener.");
         var pgp = boot.IsEnabled("pgp") ? new PgpService(boot.ConfigDirectory) : null;
         if (pgp is not null) services.Add(pgp);
+        var incoming = boot.IsEnabled("incoming") ? new IncomingService() : null;
+        if (incoming is not null) services.Add(incoming);
         if (boot.IsEnabled("webdav")) services.Add(new WebDavService(logger: logger));
 
         if (boot.IsEnabled("tailscale"))
         {
             services.Add(new TailScaleService(logger, pgp ??
-                throw new InvalidOperationException("The PGP service must be enabled for Tailscale access.")));
+                throw new InvalidOperationException("The PGP service must be enabled for Tailscale access."), incoming ??
+                throw new InvalidOperationException("Enable service incoming in boot.tp3 for Tailscale access.")));
             logger.LogInformation("Tailscale service added.");
         }
 

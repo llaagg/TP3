@@ -2,10 +2,13 @@ using System.Text;
 using System.Text.Json;
 using FakeItEasy;
 using Org.BouncyCastle.Bcpg.OpenPgp;
+using TP3.Agent.Logic.Agent;
 using TP3.Interfaces;
+using TP3.Protocol.Base;
 using TP3.Security;
 using TP3.Service.FileSystem;
 using TP3.Service.Pgp;
+using TP3.Service.Incoming;
 using Tp3Agent = TP3.Agent.Logic.Agent.Agent;
 
 namespace TP3.Tests;
@@ -88,31 +91,31 @@ public sealed class PgpServiceTests : IDisposable
     [Fact]
     public async Task PeerConfigurationIsCreatedAndLoadedOnlyOnInitialization()
     {
-        using var service = new PgpService(directory);
+        using var service = new IncomingService();
         var agent = ConfiguredAgent();
         await service.Init(agent);
-        var path = Path.Combine(directory, "pgp", "peers.conf");
+        var path = Path.Combine(directory, "incoming", "peers.conf");
         Assert.True(File.Exists(path));
         var fingerprint = PeerApprovalRegistry.GetFingerprint(PgpCrypt.GenerateKeyPair("peer@example.test").publicKey);
         await File.WriteAllTextAsync(path, $"{fingerprint} ro\n");
         Assert.Null(service.PeerApprovals.Find(fingerprint));
-        using var restarted = new PgpService(directory);
+        var templatePath = Path.Combine(directory, "incoming", "template-ro.conf");
+        await File.WriteAllTextAsync(templatePath, "bind / /original ro\n");
+        using var restarted = new IncomingService();
         await restarted.Init(agent);
         Assert.Equal("ro", restarted.PeerApprovals.Find(fingerprint));
         Assert.Equal($"{fingerprint} ro\n", await File.ReadAllTextAsync(path));
-        var templatePath = Path.Combine(directory, "pgp", "template-ro.conf");
-        var originalTemplate = restarted.Templates["ro"];
-        await File.WriteAllTextAsync(templatePath, "# changed\n");
-        Assert.Equal(originalTemplate, restarted.Templates["ro"]);
-        using var reloaded = new PgpService(directory);
+        await File.WriteAllTextAsync(templatePath, "bind / /changed ro\n");
+        using var reloaded = new IncomingService();
         await reloaded.Init(agent);
-        Assert.Equal("# changed\n", reloaded.Templates["ro"]);
+        Assert.Contains(reloaded.CreateRoot("ro").Children!, node => node.Name == "changed");
+        Assert.DoesNotContain(restarted.CreateRoot("ro").Children!, node => node.Name == "changed");
         await File.WriteAllTextAsync(path, $"{fingerprint} missing\n");
-        using var missing = new PgpService(directory);
+        using var missing = new IncomingService();
         await Assert.ThrowsAsync<FileNotFoundException>(() => missing.Init(agent));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => missing.Start()));
         await File.WriteAllTextAsync(path, $"{fingerprint} ../full\n");
-        using var invalid = new PgpService(directory);
+        using var invalid = new IncomingService();
         await Assert.ThrowsAsync<InvalidDataException>(() => invalid.Init(agent));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => invalid.Start()));
     }
@@ -120,12 +123,30 @@ public sealed class PgpServiceTests : IDisposable
     [Fact]
     public async Task InvalidPeerConfigurationPreventsAgentStart()
     {
-        Directory.CreateDirectory(Path.Combine(directory, "pgp"));
-        await File.WriteAllTextAsync(Path.Combine(directory, "pgp", "peers.conf"), "not-a-fingerprint ro");
-        using var service = new PgpService(directory);
+        Directory.CreateDirectory(Path.Combine(directory, "incoming"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "peers.conf"), "not-a-fingerprint ro");
+        using var service = new IncomingService();
         using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(directory));
         await agent.Init();
         await Assert.ThrowsAsync<InvalidOperationException>(() => agent.Start());
+    }
+
+    [Fact]
+    public async Task IncomingValidatesSourcesAtStartAfterNamespaceBindings()
+    {
+        var incomingDirectory = Path.Combine(directory, "incoming");
+        Directory.CreateDirectory(incomingDirectory);
+        await File.WriteAllTextAsync(Path.Combine(incomingDirectory, "peers.conf"), $"{new string('A', 40)} custom\n");
+        await File.WriteAllTextAsync(Path.Combine(incomingDirectory, "template-custom.conf"), "bind /late /export ro\n");
+        using var pgp = new PgpService(directory);
+        using var incoming = new IncomingService();
+        using var agent = new Tp3Agent(services: [pgp, incoming], configuration: new FileSystemServiceConfiguration(directory));
+        await agent.Init();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => agent.Start());
+        ((Trunk)agent.GetTrunk()).Bind("/services/pgp/state/status", "/late");
+        await agent.Start();
+        Assert.Contains(incoming.CreateRoot("custom").Children!, node => node.Name == "export");
     }
 
     [Fact]
@@ -195,6 +216,7 @@ public sealed class PgpServiceTests : IDisposable
         Directory.CreateDirectory(directory);
         var agent = A.Fake<IAgent>();
         A.CallTo(() => agent.Configuration).Returns(new FileSystemServiceConfiguration(directory));
+        A.CallTo(() => agent.GetTrunk()).Returns(new BaseDirectoryNode("/", "/"));
         return agent;
     }
 

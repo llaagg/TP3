@@ -199,8 +199,8 @@ due to a Windows dependency compilation failure.
 The standalone server enables Tailscale by default on port 5000. Comment out
 `service tailscale` in its generated `boot.tp3` to disable it. Set `port` in
 `config/tail-scale-service/settings.conf` and restart to change the port.
-The PGP service must be enabled. Configuration is generated beside the server
-executable.
+The PGP and Incoming services must be enabled. Configuration is generated beside
+the server executable.
 It listens for TP3 connections on an embedded
 Tailscale node named `tp3-<machine-name>` (lowercase). Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
@@ -209,7 +209,7 @@ Listener startup runs in the background; check the logs for Tailscale readiness
 or startup errors. Stop the standalone server with Ctrl+C or SIGTERM.
 ### Allow a client
 
-The PGP service creates `config/pgp/peers.conf` if it does not exist. Obtain
+The Incoming service creates `config/incoming/peers.conf` if it does not exist. Obtain
 the client's full fingerprint with `tp3 identity`, verify it through a trusted
 channel, and add one entry per client:
 
@@ -218,7 +218,7 @@ channel, and add one entry per client:
 0123456789ABCDEF0123456789ABCDEF01234567     ro
 ```
 
-The second column names a template file in `config/pgp/`: for example,
+The second column names a template file in `config/incoming/`: for example,
 `ro` uses `template-ro.conf`. The generated `min` and `ro` files expose PGP
 status and, for `ro`, the public key. You can edit them or create a named
 template such as `template-main.conf`:
@@ -242,6 +242,12 @@ authorized until the restart. Missing templates, invalid entries, invalid binds
 or missing source paths prevent the Tailscale service from starting.
 The config directory is beside the server executable, or the directory
 containing the selected `--boot-file`.
+
+Existing installations must add `service incoming` to `boot.tp3` and manually
+move `peers.conf` and custom `template-*.conf` files from `config/pgp/` to
+`config/incoming/` before restarting. Old files are not used automatically.
+The MAUI host also supports the Incoming service, but its network listener
+remains disabled.
 
 The server fingerprint is available locally at
 `/services/pgp/state/fingerprint` to trusted in-process callers (and through

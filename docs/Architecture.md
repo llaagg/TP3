@@ -64,9 +64,9 @@ The generated `min` and `ro` templates expose PGP status and, for `ro`, the
 public key. Administrators may create other templates with explicit exports.
 Agent-local service calls remain trusted and use the shared tree.
 
-The PGP service reads `config/pgp/peers.conf` at initialization. Each
+The Incoming service reads `config/incoming/peers.conf` at initialization. Each
 non-comment line contains a verified full fingerprint and template name. The
-corresponding `config/pgp/template-<name>.conf` contains `bind <source>
+corresponding `config/incoming/template-<name>.conf` contains `bind <source>
 <destination> ro|rw` lines. Each source is resolved in the shared tree after
 the init script, and bindings populate an initially empty peer root. `ro`
 blocks writes and opening commands; `rw` permits both. Reads can still have
@@ -146,10 +146,15 @@ impersonation and modification of the peer registry permits unauthorized access.
 
 The standalone server enables Tailscale by default on port 5000; set `port`
 in `config/tail-scale-service/settings.conf` to change it or comment out
-`service tailscale` to disable it. The PGP service must also be enabled.
+`service tailscale` to disable it. The PGP and Incoming services must also be
+enabled. New boot files enable Incoming by default; existing installations must
+add `service incoming` and manually move `peers.conf` and custom
+`template-*.conf` files from `config/pgp/` to `config/incoming/` before
+restarting. Old policy files are not loaded automatically.
 `localhost` must be `false`. The old attached and IPC listeners are disabled;
 remove those entries from existing boot files. The MAUI host does not currently
-provide a Tailscale-only listener, so its network listener remains disabled.
+provide a Tailscale-only listener, so its network listener remains disabled,
+even though Incoming is available in its boot configuration.
 Network clients currently require Linux: their sockets bind to a Tailscale
 interface and verify that binding before transmitting TP3 data. Other client
 platforms fail closed until their interface binding is implemented.

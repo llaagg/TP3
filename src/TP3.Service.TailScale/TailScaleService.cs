@@ -1,7 +1,7 @@
 ﻿using TP3.Interfaces;
 using TP3.Protocol.Base;
 using TP3.Service.Pgp;
-using TP3.Agent.Logic.Agent;
+using TP3.Service.Incoming;
 
 namespace TP3.Service.TailScale;
 
@@ -11,8 +11,7 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
     private TailscaleTransport? transport;
     private BaseDirectoryNode control;
     private readonly PgpService? identity;
-    private INode? sharedRoot;
-    private IReadOnlyDictionary<string, IReadOnlyList<RestrictedNamespace.Binding>>? templates;
+    private readonly IncomingService? incoming;
 
     public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
         new Dictionary<string, string>
@@ -20,10 +19,11 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             ["settings.conf"] = $"# Restart to apply changes. Localhost access is disabled.{Environment.NewLine}port=5000{Environment.NewLine}localhost=false{Environment.NewLine}"
         };
 
-    public TailScaleService(ITP3Logger logger, PgpService? identity = null)
+    public TailScaleService(ITP3Logger logger, PgpService? identity = null, IncomingService? incoming = null)
     {
         this.logger = logger;
         this.identity = identity;
+        this.incoming = incoming;
 
         this.Meta(MetaField.Description, "TailScale service");
         this.Meta(MetaField.UTFSymbol, "🌀");
@@ -58,12 +58,10 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
         var port = ServiceSettings.Port(settings, 5000);
 
         var pgp = identity ?? throw new InvalidOperationException("The PGP service must be enabled for Tailscale access.");
-        var loadedTemplates = pgp.Templates.ToDictionary(item => item.Key,
-            item => RestrictedNamespace.ParseTemplate(item.Value), StringComparer.Ordinal);
-        sharedRoot = me.GetTrunk() ?? throw new InvalidOperationException("The shared namespace is unavailable.");
-        templates = loadedTemplates;
+        var policy = incoming ?? throw new InvalidOperationException("The incoming service must be enabled for Tailscale access.");
+        _ = policy.PeerApprovals;
         var newTransport = new TailscaleTransport(this.logger, port, identity: pgp,
-            createRoot: name => RestrictedNamespace.Create(sharedRoot, loadedTemplates[name]));
+            incoming: policy);
         try
         {
             await me.AddTransport(newTransport);
@@ -79,8 +77,7 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
     public async Task Start()
     {
         var initialized = this.transport ?? throw new InvalidOperationException("Tailscale service is not initialized.");
-        foreach (var template in templates ?? throw new InvalidOperationException("Tailscale templates are not initialized."))
-            _ = RestrictedNamespace.Create(sharedRoot!, template.Value);
+        (incoming ?? throw new InvalidOperationException("Incoming service is unavailable.")).ValidateTemplates();
         await initialized.Start();
     }
 

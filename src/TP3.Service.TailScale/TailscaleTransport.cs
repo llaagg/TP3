@@ -6,6 +6,7 @@ using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Agent.Logic.Agent;
 using TP3.Service.Pgp;
+using TP3.Service.Incoming;
 
 namespace TP3.Service.TailScale;
 
@@ -15,20 +16,20 @@ internal class TailscaleTransport : INetworkTransport
     private readonly int port;
     private readonly bool localhost;
     private readonly PgpService? identity;
-    private readonly Func<string, INode>? createRoot;
+    private readonly IncomingService? incoming;
     private readonly CancellationTokenSource cancellation = new();
     private ITP3Transport? transport;
     private int started;
     private Task? runTask;
 
     public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false, PgpService? identity = null,
-        Func<string, INode>? createRoot = null)
+        IncomingService? incoming = null)
     {
         this.logger = logger;
         this.port = port;
         this.localhost = localhost;
         this.identity = identity;
-        this.createRoot = createRoot;
+        this.incoming = incoming;
     }
 
     internal IPEndPoint? LocalEndpoint { get; private set; }
@@ -52,7 +53,7 @@ internal class TailscaleTransport : INetworkTransport
         if (identity is null)
             throw new InvalidOperationException("A PGP identity is required for Tailscale access.");
         _ = identity.PublicKey;
-        _ = identity.PeerApprovals;
+        _ = (incoming ?? throw new InvalidOperationException("Incoming service is required.")).PeerApprovals;
 
         if (Interlocked.Exchange(ref started, 1) != 0)
         {
@@ -150,13 +151,14 @@ internal class TailscaleTransport : INetworkTransport
         await using (stream.ConfigureAwait(false))
         {
             var pgp = identity ?? throw new InvalidOperationException("A PGP identity is required.");
+            var policy = incoming ?? throw new InvalidOperationException("Incoming service is required.");
             using var connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var authentication = await PeerHandshake.AcceptAsync(stream, pgp, pgp.PublicKey,
-                pgp.PeerApprovals, connectionCancellation.Token).ConfigureAwait(false);
+                policy.PeerApprovals, connectionCancellation.Token).ConfigureAwait(false);
             if (authentication.Session is null || authentication.Template is null)
                 return;
             using var channel = new SignedPeerChannel(stream, authentication.Session);
-            var root = (createRoot ?? throw new InvalidOperationException("Peer templates are not initialized."))(authentication.Template);
+            var root = policy.CreateRoot(authentication.Template);
             var session = new TailscaleSession(channel, transport!, this, root);
             var registered = false;
             try

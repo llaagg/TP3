@@ -10,22 +10,12 @@ using TP3.Security;
 
 namespace TP3.Service.Pgp;
 
-public sealed class PgpService : BaseDirectoryNode, IService, IServiceConfigDefaults, ICryptography
+public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
 {
     private readonly string directory;
     private readonly string identityPath;
     private readonly SemaphoreSlim gate = new(1, 1);
     private PgpKeyMaterial? identity;
-    private PeerApprovalRegistry? peerApprovals;
-    private IReadOnlyDictionary<string, string>? templates;
-
-    public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
-        new Dictionary<string, string>
-        {
-            ["peers.conf"] = "# Approved client fingerprints and template names, one per line: FINGERPRINT TEMPLATE\n# Restart TP3 to apply changes.\n",
-            ["template-min.conf"] = "bind /services/pgp/state/status /status ro\n",
-            ["template-ro.conf"] = "bind /services/pgp/state/status /status ro\nbind /services/pgp/state/public-key /services/pgp/state/public-key ro\n"
-        };
 
     public PgpService(string configDirectory) : base("pgp")
     {
@@ -46,30 +36,14 @@ public sealed class PgpService : BaseDirectoryNode, IService, IServiceConfigDefa
 
     public async Task Init(IAgent me)
     {
-        peerApprovals = null;
-        templates = null;
-        await this.EnsureDefaultsAsync(me);
-        var configuration = me.Configuration ?? throw new InvalidOperationException("PGP configuration is unavailable.");
-        var approvals = PeerApprovalRegistry.Parse(await configuration.ReadTextAsync(Name, "peers.conf"));
-        var loaded = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var template in approvals.Templates)
-            loaded.Add(template, await configuration.ReadTextAsync(Name, $"template-{template}.conf"));
         await EnsureInitializedAsync();
-        templates = loaded;
-        peerApprovals = approvals;
     }
 
     public Task<bool> EnsureInitializedAsync() => Initialize($"{Environment.UserName}@{Environment.MachineName}");
 
     public string PublicKey => GetIdentity().PublicKey;
-    public PeerApprovalRegistry PeerApprovals =>
-        peerApprovals ?? throw new InvalidOperationException("PGP peer configuration is not initialized.");
-    public IReadOnlyDictionary<string, string> Templates =>
-        templates ?? throw new InvalidOperationException("PGP peer templates are not initialized.");
-
     public Task Start()
     {
-        _ = PeerApprovals;
         _ = PublicKey;
         return Task.CompletedTask;
     }
