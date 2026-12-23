@@ -35,7 +35,8 @@ public class MessageHandler
                 await router.Respond(this.agent, CreateErrorMessage(request.Tag, "access_revoked"), incomingTransport);
                 return;
             }
-            if (request.PayloadCase == TP3Message.PayloadOneofCase.WriteRequest)
+            if (request.PayloadCase == TP3Message.PayloadOneofCase.WriteRequest &&
+                Trunk.Unwrap(incomingTransport.TP3Transport.GetNode(incomingTransport, request.Tag)) is not PermissionNode { Writable: true })
             {
                 await router.Respond(this.agent, CreateErrorMessage(request.Tag, "access_denied"), incomingTransport);
                 return;
@@ -214,7 +215,8 @@ public class MessageHandler
         }
 
         var node = incomingTransport.TP3Transport.GetNode(incomingTransport, tag);
-        if (incomingTransport is IRestrictedPeerPipe && node.NodeType == NodeType.Command)
+        if (incomingTransport is IRestrictedPeerPipe && node.NodeType == NodeType.Command &&
+            Trunk.Unwrap(node) is not PermissionNode { Writable: true })
             return CreateErrorMessage(tag, "access_denied");
         try{
             var data = await incomingTransport.TP3Transport.GetData(incomingTransport, tag);

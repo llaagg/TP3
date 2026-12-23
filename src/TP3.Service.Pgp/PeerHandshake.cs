@@ -8,7 +8,7 @@ using TP3.Protocol;
 namespace TP3.Service.Pgp;
 
 public sealed record PeerHandshakeResult(
-    string Fingerprint, PeerTemplate? Template, SignedPeerSession? Session);
+    string Fingerprint, string? Template, SignedPeerSession? Session);
 
 public static class PeerHandshake
 {
@@ -61,7 +61,7 @@ public static class PeerHandshake
             AuthResult = new TP3AuthResult
             {
                 Approved = approved,
-                Template = approved ? FormatTemplate(template!.Value) : ""
+                Template = template ?? ""
             }
         };
         await WritePacket(stream, session.Sign(result), token);
@@ -135,23 +135,11 @@ public static class PeerHandshake
                 throw new InvalidDataException("An unapproved peer cannot have a template.");
             return new PeerHandshakeResult(serverFingerprint, null, null);
         }
-        var template = ParseTemplate(result.AuthResult.Template);
+        var template = result.AuthResult.Template;
+        if (!PeerApprovalRegistry.IsValidTemplateName(template))
+            throw new InvalidDataException("Invalid peer template name.");
         return new PeerHandshakeResult(serverFingerprint, template, session);
     }
-
-    private static string FormatTemplate(PeerTemplate template) => template switch
-    {
-        PeerTemplate.Min => "min",
-        PeerTemplate.ReadOnly => "ro",
-        _ => throw new InvalidDataException("Unsupported peer template.")
-    };
-
-    private static PeerTemplate ParseTemplate(string template) => template switch
-    {
-        "min" => PeerTemplate.Min,
-        "ro" => PeerTemplate.ReadOnly,
-        _ => throw new InvalidDataException("Unsupported peer template.")
-    };
 
     internal static async Task<byte[]> ReadPacket(Stream stream, CancellationToken cancellationToken)
     {

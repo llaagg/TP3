@@ -4,11 +4,33 @@ using TP3.Service.FileSystem;
 using TP3.Service.IPC;
 using TP3.Service.Pgp;
 using TP3.Service.TailScale;
+using TP3.Protocol.Base;
 
 namespace TP3.Tests;
 
 public class TailscaleTransportTests
 {
+    [Theory]
+    [InlineData("bind /missing /export rw")]
+    [InlineData("bind /source /export invalid")]
+    public async Task InvalidPeerTemplatePreventsListenerStartup(string template)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-tailscale-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(directory, "pgp"));
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "pgp", "peers.conf"), $"{new string('A', 40)} custom\n");
+            await File.WriteAllTextAsync(Path.Combine(directory, "pgp", "template-custom.conf"), template);
+            using var identity = new PgpService(directory);
+            using var tailscale = new TailScaleService(A.Fake<ITP3Logger>(), identity);
+            using var agent = new TP3.Agent.Logic.Agent.Agent(services: [identity, tailscale],
+                configuration: new FileSystemServiceConfiguration(directory));
+            await agent.Init();
+            await Assert.ThrowsAnyAsync<Exception>(() => agent.Start());
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public async Task CliRejectsInvalidHost()
     {
@@ -21,14 +43,24 @@ public class TailscaleTransportTests
         var agent = A.Fake<IAgent>();
         var configuration = A.Fake<IServiceConfiguration>();
         A.CallTo(() => agent.Configuration).Returns(configuration);
+        A.CallTo(() => agent.GetTrunk()).Returns(new BaseDirectoryNode("/"));
         A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns("localhost=false");
+        A.CallTo(() => configuration.ReadTextAsync("pgp", "peers.conf")).Returns("");
         var error = new InvalidOperationException("registration failed");
         A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
             .Returns(Task.FromException<ITP3Transport>(error));
-        using var identity = new PgpService(Path.GetTempPath());
-        using var service = new TailScaleService(A.Fake<ITP3Logger>(), identity);
-
-        Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => service.Init(agent)));
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-tailscale-{Guid.NewGuid():N}");
+        try
+        {
+            using var identity = new PgpService(directory);
+            await identity.Init(agent);
+            using var service = new TailScaleService(A.Fake<ITP3Logger>(), identity);
+            Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => service.Init(agent)));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]
@@ -41,11 +73,13 @@ public class TailscaleTransportTests
             var configuration = new FileSystemServiceConfiguration(directory);
             var agent = A.Fake<IAgent>();
             A.CallTo(() => agent.Configuration).Returns(configuration);
+            A.CallTo(() => agent.GetTrunk()).Returns(new BaseDirectoryNode("/"));
             TailscaleTransport? registered = null;
             A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
                 .Invokes((INetworkTransport transport) => registered = (TailscaleTransport)transport)
                 .Returns(A.Fake<ITP3Transport>());
             using var identity = new PgpService(directory);
+            await identity.Init(agent);
             using var service = new TailScaleService(A.Fake<ITP3Logger>(), identity);
             await service.Init(agent);
             Assert.NotNull(registered);

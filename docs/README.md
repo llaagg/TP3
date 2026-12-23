@@ -218,11 +218,28 @@ channel, and add one entry per client:
 0123456789ABCDEF0123456789ABCDEF01234567     ro
 ```
 
-Use `min` or `ro`. `min` exposes `/status`; `ro` additionally exposes
-`/services/pgp/state/public-key`. Both are read-only and expose no commands.
+The second column names a template file in `config/pgp/`: for example,
+`ro` uses `template-ro.conf`. The generated `min` and `ro` files expose PGP
+status and, for `ro`, the public key. You can edit them or create a named
+template such as `template-main.conf`:
+
+```text
+# Source path in the shared tree, destination path in the peer tree, mode
+bind /services/pgp/state /identity ro
+bind /services/example/state /data rw
+```
+
+Each template starts with an empty root. Lines must be `bind <source>
+<destination> ro|rw`; quote paths containing spaces. Referenced sources must
+exist when the server starts, after the init script has run. The template name
+may contain ASCII letters, digits, `_` and `-`. `ro` blocks writes and opening
+commands, including under directories; `rw` allows writes and commands. Reads
+of arbitrary service nodes can still have side effects. An `rw` command can
+have broad effects beyond its path, so grant it only to trusted peers.
 Unknown clients are denied; no pending request is saved. Restart the server to
 apply additions, removals or template changes: existing connections remain
-authorized until the restart. Invalid or duplicate entries prevent startup.
+authorized until the restart. Missing templates, invalid entries, invalid binds
+or missing source paths prevent the Tailscale service from starting.
 The config directory is beside the server executable, or the directory
 containing the selected `--boot-file`.
 
@@ -332,7 +349,8 @@ Commands return JSON when read. `list-databases`, `create-database`,
 `list-tables`, and `drop-table` accept plain text requests; the other database
 commands accept JSON objects; `update-where` and `delete-where` are JSON commands
 matched by `where` (the generic `update` and `delete` act on an id). The current
-`min` and `ro` network templates do not expose these nodes.
+The generated default network templates do not expose these nodes; custom
+templates can grant access explicitly.
 
 | Command | Request fields | Response |
 | --- | --- | --- |

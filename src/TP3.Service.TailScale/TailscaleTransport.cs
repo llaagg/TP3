@@ -15,17 +15,20 @@ internal class TailscaleTransport : INetworkTransport
     private readonly int port;
     private readonly bool localhost;
     private readonly PgpService? identity;
+    private readonly Func<string, INode>? createRoot;
     private readonly CancellationTokenSource cancellation = new();
     private ITP3Transport? transport;
     private int started;
     private Task? runTask;
 
-    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false, PgpService? identity = null)
+    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false, PgpService? identity = null,
+        Func<string, INode>? createRoot = null)
     {
         this.logger = logger;
         this.port = port;
         this.localhost = localhost;
         this.identity = identity;
+        this.createRoot = createRoot;
     }
 
     internal IPEndPoint? LocalEndpoint { get; private set; }
@@ -153,12 +156,7 @@ internal class TailscaleTransport : INetworkTransport
             if (authentication.Session is null || authentication.Template is null)
                 return;
             using var channel = new SignedPeerChannel(stream, authentication.Session);
-            var root = authentication.Template switch
-            {
-                PeerTemplate.Min => RestrictedNamespace.CreateMin(),
-                PeerTemplate.ReadOnly => RestrictedNamespace.CreateReadOnly(pgp.PublicKey),
-                _ => throw new InvalidDataException("Unsupported peer template.")
-            };
+            var root = (createRoot ?? throw new InvalidOperationException("Peer templates are not initialized."))(authentication.Template);
             var session = new TailscaleSession(channel, transport!, this, root);
             var registered = false;
             try

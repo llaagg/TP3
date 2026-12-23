@@ -67,8 +67,8 @@ public sealed class PeerHandshakeTests : IDisposable
         Assert.Null(pending.server.Session);
         registry = PeerApprovalRegistry.Parse($"{PeerApprovalRegistry.GetFingerprint(clientKey)} ro");
         var approved = await Exchange(client, clientKey, server, serverKey, registry, fingerprint);
-        Assert.Equal(PeerTemplate.ReadOnly, approved.client.Template);
-        Assert.Equal(PeerTemplate.ReadOnly, approved.server.Template);
+        Assert.Equal("ro", approved.client.Template);
+        Assert.Equal("ro", approved.server.Template);
         var payload = approved.client.Session!.Sign(new TP3Message { AttachRequest = new TP3AttachRequest() });
         Assert.Equal(TP3Message.PayloadOneofCase.AttachRequest, approved.server.Session!.Verify(payload).PayloadCase);
     }

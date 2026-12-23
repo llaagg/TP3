@@ -4,47 +4,31 @@ using TP3.Agent.Logic.Agent;
 using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol.Base;
+using TP3.Protocol;
 using TP3.Tests.Integration;
 
 namespace TP3.Tests;
 
 public class RestrictedNamespaceTests
 {
-    [Fact]
-    public async Task MinContainsOnlyReadOnlyStatus()
-    {
-        var root = RestrictedNamespace.CreateMin();
-
-        Assert.Equal(NodeType.Directory, root.NodeType);
-        var status = Assert.Single(root.Children!);
-        Assert.Equal("status", status.Name);
-        Assert.Equal(NodeType.File, status.NodeType);
-        await AssertReadOnly(status, "online\n");
-    }
+    [Theory]
+    [InlineData("bind relative /out ro")]
+    [InlineData("bind /source /out")]
+    [InlineData("bind /source /out maybe")]
+    [InlineData("bind /source / ro")]
+    [InlineData("run /source /out ro")]
+    public void InvalidTemplateCommandsFailClosed(string text) =>
+        Assert.ThrowsAny<Exception>(() => RestrictedNamespace.ParseTemplate(text));
 
     [Fact]
-    public async Task ReadOnlyContainsOnlyStatusAndPublicKey()
+    public void TemplateRequiresExistingSourcesAndBuildsIsolatedRoot()
     {
-        var root = RestrictedNamespace.CreateReadOnly("public key");
-
-        Assert.Equal(new[] { "status", "services" }, root.Children!.Select(node => node.Name));
-        var status = root.Children!.Single(node => node.Name == "status");
-        var services = root.Children!.Single(node => node.Name == "services");
-        var pgp = Assert.Single(services.Children!);
-        Assert.Equal("pgp", pgp.Name);
-        var state = Assert.Single(pgp.Children!);
-        Assert.Equal("state", state.Name);
-        var key = Assert.Single(state.Children!);
-        Assert.Equal("public-key", key.Name);
-        Assert.Equal(NodeType.File, key.NodeType);
-        await AssertReadOnly(status, "online\n");
-        await AssertReadOnly(key, "public key");
-    }
-
-    [Fact]
-    public void ReadOnlyRequiresPublicKey()
-    {
-        Assert.Throws<ArgumentException>(() => RestrictedNamespace.CreateReadOnly(" "));
+        var source = new BaseDirectoryNode("/", "/", [new BaseDirectoryNode("service")]);
+        var bindings = RestrictedNamespace.ParseTemplate("# comment\nbind /service /export ro\n");
+        var root = RestrictedNamespace.Create(source, bindings);
+        Assert.Equal("export", Assert.Single(root.Children!).Name);
+        Assert.Throws<InvalidDataException>(() =>
+            RestrictedNamespace.Create(source, RestrictedNamespace.ParseTemplate("bind /missing /export rw")));
     }
 
     [Fact]
@@ -58,7 +42,9 @@ public class RestrictedNamespaceTests
         var transport = await agent.AddTransport(network);
         A.CallTo(() => peer.AgentID).Returns("restricted");
         A.CallTo(() => peer.TP3Transport).Returns(transport);
-        A.CallTo(() => peer.RestrictedRoot).Returns(RestrictedNamespace.CreateReadOnly("public key"));
+        var source = new BaseDirectoryNode("/", "/", [new StreamNode(() => "online\n", "status")]);
+        var root = RestrictedNamespace.Create(source, RestrictedNamespace.ParseTemplate("bind /status /status ro"));
+        A.CallTo(() => peer.RestrictedRoot).Returns(root);
         A.CallTo(() => peer.IsAccessAllowed).Returns(true);
         A.CallTo(() => network.Send(peer, A<TP3Message>._))
             .Invokes((INetworkPipe _, TP3Message message) => response = message)
@@ -111,18 +97,4 @@ public class RestrictedNamespaceTests
         transport.CloseConnection(peer);
     }
 
-    private static async Task AssertReadOnly(INode node, string expected)
-    {
-        var stream = (await node.Get())!;
-        await stream.Open();
-        try
-        {
-            Assert.Equal(expected, Encoding.UTF8.GetString(await stream.Read(0, 4096)));
-            await Assert.ThrowsAsync<NotSupportedException>(() => stream.Write(0, "change"u8.ToArray()));
-        }
-        finally
-        {
-            stream.Close();
-        }
-    }
 }

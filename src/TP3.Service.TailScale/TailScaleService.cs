@@ -1,6 +1,7 @@
 ﻿using TP3.Interfaces;
 using TP3.Protocol.Base;
 using TP3.Service.Pgp;
+using TP3.Agent.Logic.Agent;
 
 namespace TP3.Service.TailScale;
 
@@ -10,6 +11,8 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
     private TailscaleTransport? transport;
     private BaseDirectoryNode control;
     private readonly PgpService? identity;
+    private INode? sharedRoot;
+    private IReadOnlyDictionary<string, IReadOnlyList<RestrictedNamespace.Binding>>? templates;
 
     public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
         new Dictionary<string, string>
@@ -54,8 +57,13 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             throw new InvalidDataException("The unauthenticated localhost listener is no longer supported; set localhost=false.");
         var port = ServiceSettings.Port(settings, 5000);
 
-        var newTransport = new TailscaleTransport(this.logger, port, identity:
-            identity ?? throw new InvalidOperationException("The PGP service must be enabled for Tailscale access."));
+        var pgp = identity ?? throw new InvalidOperationException("The PGP service must be enabled for Tailscale access.");
+        var loadedTemplates = pgp.Templates.ToDictionary(item => item.Key,
+            item => RestrictedNamespace.ParseTemplate(item.Value), StringComparer.Ordinal);
+        sharedRoot = me.GetTrunk() ?? throw new InvalidOperationException("The shared namespace is unavailable.");
+        templates = loadedTemplates;
+        var newTransport = new TailscaleTransport(this.logger, port, identity: pgp,
+            createRoot: name => RestrictedNamespace.Create(sharedRoot, loadedTemplates[name]));
         try
         {
             await me.AddTransport(newTransport);
@@ -71,6 +79,8 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
     public async Task Start()
     {
         var initialized = this.transport ?? throw new InvalidOperationException("Tailscale service is not initialized.");
+        foreach (var template in templates ?? throw new InvalidOperationException("Tailscale templates are not initialized."))
+            _ = RestrictedNamespace.Create(sharedRoot!, template.Value);
         await initialized.Start();
     }
 

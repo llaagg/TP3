@@ -383,6 +383,31 @@ public class InitServiceTests
     }
 
     [Fact]
+    public async Task BindFlagsRestrictWritesAndCommands()
+    {
+        using var configuration = new TestConfiguration();
+        var path = Path.Combine(configuration.Root, "data");
+        await File.WriteAllTextAsync(path, "original");
+        var bind = new NameSpacesService();
+        var example = new ExampleService();
+        using var agent = new Tp3Agent(services: [new FileSystemService(), bind, example]);
+        await agent.Init();
+        var file = TP3PathArguments.Escape(FileSystemService.ToServicePath(path));
+        await RunCommand(bind, "bind", $"{file} /readonly ro");
+        await RunCommand(bind, "bind", $"{file} /writable rw");
+        await RunCommand(bind, "bind", "/readonly /alias rw");
+        Assert.Equal("original", await agent.Files.ReadAllTextAsync("/readonly"));
+        await Assert.ThrowsAsync<IOException>(() => agent.Files.WriteTextAsync("/readonly", "denied"));
+        await Assert.ThrowsAsync<IOException>(() => agent.Files.WriteTextAsync("/alias", "denied"));
+        await agent.Files.WriteTextAsync("/writable", "changed");
+        Assert.Equal("changed", await File.ReadAllTextAsync(path));
+        await RunCommand(bind, "bind", "/services/example/control /commands ro");
+        await Assert.ThrowsAsync<IOException>(() => agent.Files.ExecuteTextAsync("/commands/record", "denied"));
+        Assert.Empty(example.Inputs);
+        await Assert.ThrowsAsync<ArgumentException>(() => RunCommand(bind, "bind", $"{file} /bad invalid"));
+    }
+
+    [Fact]
     public async Task InitRejectsNonTailscaleRemoteAndContinues()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);

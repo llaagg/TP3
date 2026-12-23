@@ -59,15 +59,20 @@ per-direction sequence number. The signed-session implementation accepts
 RSA keys of at least 2048 bits and SHA-256 detached signatures; it rejects
 unsigned, invalid, out-of-order and replayed messages.
 
-An approved connection receives an isolated root: `min` provides only
-`/status`; `ro` additionally provides `/services/pgp/state/public-key`.
-Neither template exposes commands or writes. The shared startup bindings,
-filesystem and namespace-management commands are not exposed through these
-templates. Agent-local service calls remain trusted and use the shared tree.
+An approved connection receives an isolated root built from a named template.
+The generated `min` and `ro` templates expose PGP status and, for `ro`, the
+public key. Administrators may create other templates with explicit exports.
+Agent-local service calls remain trusted and use the shared tree.
 
 The PGP service reads `config/pgp/peers.conf` at initialization. Each
-non-comment line contains a verified full fingerprint and `min` or `ro`;
-invalid or duplicate entries prevent service startup. Restart to apply changes,
+non-comment line contains a verified full fingerprint and template name. The
+corresponding `config/pgp/template-<name>.conf` contains `bind <source>
+<destination> ro|rw` lines. Each source is resolved in the shared tree after
+the init script, and bindings populate an initially empty peer root. `ro`
+blocks writes and opening commands; `rw` permits both. Reads can still have
+side effects, and writable commands can affect resources beyond their path.
+Invalid entries, missing templates or invalid bindings prevent startup.
+Restart to apply changes,
 including removal or reassignment; existing sessions remain active until then.
 No pending requests are stored. Protect this file from unauthorized modification,
 including through the filesystem and WebDAV services. The server fingerprint is
@@ -174,9 +179,13 @@ bind /services/filesystem/state /fs
 Enabled services remain available in the agent's shared `/services` tree; the
 bind gives the same node another path. Startup bindings live only for the current
 agent. Agent-local calls and the init script modify that shared view. Authenticated
-network clients instead receive the separate `min` or `ro` template tree and
-cannot invoke `bind` or see shared startup bindings.
-The bind command accepts absolute source and destination paths. Use double-quoted
+network clients instead receive their configured template tree. They cannot see
+shared startup bindings or invoke `bind` unless explicitly exported.
+The bind command accepts absolute source and destination paths, followed by
+optional `ro` or `rw` (default `rw`). A read-only binding denies writes and
+opening commands, including beneath a bound directory; it cannot guarantee that
+reading an arbitrary service node has no side effects. An independent writable
+alias to the same underlying node remains writable. Use double-quoted
 paths when they contain spaces, for example `bind "/source with spaces" /target`.
 Inside quotes, use `\"` and `\\` for quotes and backslashes, `\n`, `\r`, `\t`,
 `\b`, `\f`, or `\uXXXX` for control characters. The protocol's
@@ -185,7 +194,7 @@ not validate the path or restrict filesystem access. TP3 paths cannot contain
 backslashes or `.` and `..` path segments, even when escaped.
 Missing destination directories are created; an existing destination is replaced
 only by a node of the same directory/non-directory kind. File and command
-bindings preserve the source node's behavior and permissions. Directory unions
+bindings preserve the source node's behavior, subject to the binding's mode. Directory unions
 are not implemented. Namespace isolation does not copy data or enforce access
 permissions on shared underlying nodes.
 On Unix, the host filesystem root is `/services/filesystem/state/root`; on
@@ -257,7 +266,8 @@ an assigned logical slot cannot be listed or selected.
 
 The MAUI network listener is currently disabled; these commands remain
 available to trusted in-process services and may be exposed by WebDAV. The
-`min` and `ro` network templates do not expose SMS or SIM information.
+The generated network templates do not expose SMS or SIM information;
+custom templates can explicitly expose them.
 
 ## Protocol Concepts
 

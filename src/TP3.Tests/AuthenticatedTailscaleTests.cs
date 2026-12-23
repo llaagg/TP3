@@ -21,6 +21,66 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"tp3-auth-transport-{Guid.NewGuid():N}");
 
     [Fact]
+    public async Task ConfiguredTemplateEnforcesPerBindingPermissionsOverAuthenticatedTransport()
+    {
+        var configDirectory = Path.Combine(directory, "server");
+        var clientDirectory = Path.Combine(directory, "client");
+        Directory.CreateDirectory(Path.Combine(configDirectory, "pgp"));
+        var file = Path.Combine(configDirectory, "data.txt");
+        await File.WriteAllTextAsync(file, "initial");
+        using var server = new PgpService(configDirectory);
+        using var clientIdentity = new PgpService(clientDirectory);
+        await clientIdentity.EnsureInitializedAsync();
+        await File.WriteAllTextAsync(Path.Combine(configDirectory, "pgp", "peers.conf"),
+            $"{PeerApprovalRegistry.GetFingerprint(clientIdentity.PublicKey)} custom\n");
+        var path = TP3.Protocol.Crud.TP3PathArguments.Escape(FileSystemService.ToServicePath(file));
+        await File.WriteAllTextAsync(Path.Combine(configDirectory, "pgp", "template-custom.conf"),
+            $"bind {path} /readonly ro\nbind {path} /writable rw\n" +
+            "bind /services/pgp/control/init /command ro\nbind /services/pgp/control/init /command-rw rw\n");
+        using var agent = new Tp3Agent(services: [server, new FileSystemService()],
+            configuration: new FileSystemServiceConfiguration(configDirectory));
+        await agent.Init();
+        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: server,
+            createRoot: name => RestrictedNamespace.Create(agent.GetTrunk(), RestrictedNamespace.ParseTemplate(server.Templates[name])));
+        await agent.AddTransport(transport);
+        var connection = await Connect(transport, clientIdentity, PeerApprovalRegistry.GetFingerprint(server.PublicKey));
+        using var client = connection.client;
+        using var channel = new SignedPeerChannel(client.GetStream(), connection.result.Session!);
+        Assert.Equal("custom", connection.result.Template);
+        await channel.WriteAsync(new TP3Message { Tag = "root", AttachRequest = new TP3AttachRequest() });
+        Assert.Equal(TP3Message.PayloadOneofCase.AttachResponse, (await channel.ReadAsync()).PayloadCase);
+
+        async Task Open(string name)
+        {
+            var walk = new TP3WalkRequest { NewTag = name };
+            walk.Path.Add(name);
+            await channel.WriteAsync(new TP3Message { Tag = "root", WalkRequest = walk });
+            Assert.Single((await channel.ReadAsync()).WalkResponse.Infos);
+            await channel.WriteAsync(new TP3Message { Tag = name, OpenRequest = new TP3OpenRequest() });
+        }
+
+        await Open("readonly");
+        Assert.Equal(TP3Message.PayloadOneofCase.OpenResponse, (await channel.ReadAsync()).PayloadCase);
+        await channel.WriteAsync(new TP3Message { Tag = "readonly", WriteRequest = new TP3WriteRequest { Data = Google.Protobuf.ByteString.CopyFromUtf8("forbidden") } });
+        Assert.Equal("access_denied", (await channel.ReadAsync()).Error.Message);
+        await Open("command");
+        Assert.Equal("access_denied", (await channel.ReadAsync()).Error.Message);
+        await Open("command-rw");
+        Assert.Equal(TP3Message.PayloadOneofCase.OpenResponse, (await channel.ReadAsync()).PayloadCase);
+        await channel.WriteAsync(new TP3Message { Tag = "command-rw", WriteRequest = new TP3WriteRequest { Data = Google.Protobuf.ByteString.CopyFromUtf8("user") } });
+        Assert.Equal(TP3Message.PayloadOneofCase.WriteResponse, (await channel.ReadAsync()).PayloadCase);
+        await channel.WriteAsync(new TP3Message { Tag = "command-rw", ReadRequest = new TP3ReadRequest { MaxBytes = 100 } });
+        Assert.Equal("PGP already initialized.", (await channel.ReadAsync()).ReadResponse.Data.ToStringUtf8());
+        await Open("writable");
+        Assert.Equal(TP3Message.PayloadOneofCase.OpenResponse, (await channel.ReadAsync()).PayloadCase);
+        await channel.WriteAsync(new TP3Message { Tag = "writable", WriteRequest = new TP3WriteRequest { Data = Google.Protobuf.ByteString.CopyFromUtf8("updated") } });
+        Assert.Equal(TP3Message.PayloadOneofCase.WriteResponse, (await channel.ReadAsync()).PayloadCase);
+        Assert.Equal("updated", await File.ReadAllTextAsync(file));
+        channel.Dispose();
+        await connection.handler.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task ConfiguredPeerGetsReadOnlyNamespaceAndChangesRequireRestart()
     {
         using var serverIdentity = new PgpService(Path.Combine(directory, "server"));
@@ -34,7 +94,8 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         using var agent = new Tp3Agent(services: [serverIdentity],
             configuration: new FileSystemServiceConfiguration(configDirectory));
         await agent.Init();
-        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: serverIdentity);
+        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: serverIdentity,
+            createRoot: name => RestrictedNamespace.Create(agent.GetTrunk(), RestrictedNamespace.ParseTemplate(serverIdentity.Templates[name])));
         await agent.AddTransport(transport);
         var fingerprint = PeerApprovalRegistry.GetFingerprint(serverIdentity.PublicKey);
 
@@ -58,24 +119,25 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
             Tag = "status",
             ReadRequest = new TP3ReadRequest { MaxBytes = 100 }
         });
-        Assert.Equal("online\n", Encoding.UTF8.GetString((await channel.ReadAsync()).ReadResponse.Data.ToByteArray()));
+        Assert.Equal("initialized", Encoding.UTF8.GetString((await channel.ReadAsync()).ReadResponse.Data.ToByteArray()));
         await channel.WriteAsync(new TP3Message { Tag = "status", WriteRequest = new TP3WriteRequest() });
         Assert.Equal("access_denied", (await channel.ReadAsync()).Error.Message);
 
         await File.WriteAllTextAsync(configPath, "");
-        Assert.Equal(PeerTemplate.ReadOnly, serverIdentity.PeerApprovals.Find(clientFingerprint));
+        Assert.Equal("ro", serverIdentity.PeerApprovals.Find(clientFingerprint));
         await channel.WriteAsync(new TP3Message
         {
             Tag = "status",
             ReadRequest = new TP3ReadRequest { MaxBytes = 100 }
         });
-        Assert.Equal("online\n", (await channel.ReadAsync()).ReadResponse.Data.ToStringUtf8());
+        Assert.Equal("initialized", (await channel.ReadAsync()).ReadResponse.Data.ToStringUtf8());
         using var restarted = new PgpService(configDirectory);
         using var restartedAgent = new Tp3Agent(services: [restarted],
             configuration: new FileSystemServiceConfiguration(configDirectory));
         await restartedAgent.Init();
         Assert.Null(restarted.PeerApprovals.Find(clientFingerprint));
-        using var restartedTransport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: restarted);
+        using var restartedTransport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: restarted,
+            createRoot: name => RestrictedNamespace.Create(restartedAgent.GetTrunk(), RestrictedNamespace.ParseTemplate(restarted.Templates[name])));
         await restartedAgent.AddTransport(restartedTransport);
         var denied = await Connect(restartedTransport, clientIdentity, fingerprint);
         Assert.Null(denied.result.Session);
@@ -136,7 +198,8 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         using var agent = new Tp3Agent(services: [serverIdentity],
             configuration: new FileSystemServiceConfiguration(configDirectory));
         await agent.Init();
-        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: serverIdentity);
+        using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 5000, identity: serverIdentity,
+            createRoot: name => RestrictedNamespace.Create(agent.GetTrunk(), RestrictedNamespace.ParseTemplate(serverIdentity.Templates[name])));
         await agent.AddTransport(transport);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -175,7 +238,7 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
             Tag = "status",
             ReadRequest = new TP3ReadRequest { MaxBytes = 100 }
         });
-        Assert.Equal("online\n", response!.ReadResponse.Data.ToStringUtf8());
+        Assert.Equal("initialized", response!.ReadResponse.Data.ToStringUtf8());
         await client.DisconnectAsync();
         await handler.WaitAsync(TimeSpan.FromSeconds(5));
         var reconnect = client.ConnectAsync();
