@@ -110,7 +110,7 @@ _tp3_complete()
         fi
 
         # Completion is interactive, so do not inherit a potentially long wait.
-        output=$("${COMP_WORDS[0]}" "${connection[@]}" --wait-for-server 1 list --enable-emoted false "${directory:-/}" </dev/null) || return 1
+        output=$("${COMP_WORDS[0]}" "${connection[@]}" --wait-for-server 1 list --enable-emoted false --append-directory-slash "${directory:-/}" </dev/null) || return 1
         while IFS= read -r name; do
             if [[ -n $name && $name == "$prefix"* ]]; then
                 candidate=$directory$name

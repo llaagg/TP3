@@ -79,8 +79,10 @@ unset tp3_completion
 and options, and TP3 paths for `ls`, `list`, `read`, and `run`. Path completion
 queries the selected server using the supplied host, port, and profile, with a
 one-second connection timeout. Paths containing spaces or colons can be
-completed. Directory entries containing newlines cannot be completed. Add `/`
-after a completed directory to continue browsing.
+completed. Directory entries containing newlines cannot be completed. A
+completed directory receives a trailing `/` so another Tab can browse inside.
+Connect once interactively to approve the server fingerprint before using path
+completion, which cannot prompt for approval.
 
 The standalone listener requires an approved PGP identity and uses Tailscale
 for encryption. The MAUI listener is disabled until a Tailscale-only Android
@@ -209,19 +211,32 @@ Listener startup runs in the background; check the logs for Tailscale readiness
 or startup errors. Stop the standalone server with Ctrl+C or SIGTERM.
 ### Allow a client
 
-The Incoming service creates `config/incoming/peers.conf` if it does not exist. Obtain
-the client's full fingerprint with `tp3 identity`, verify it through a trusted
-channel, and add one entry per client:
+The Incoming service creates `config/incoming/peers/`. Obtain the client's full
+fingerprint with `tp3 identity` and verify it through a trusted channel. When an
+unknown client completes authentication, the server denies access and writes a
+request in `config/incoming/requests/`, such as `client01`. Verify the
+fingerprint, review or change its template, then move the file to
+`config/incoming/peers/` and restart the server. Requests default to `min`;
+moving one grants the access defined by that template. You can instead create
+a peer file manually, named for its hostname; for a localhost or unknown
+hostname, use a unique name such as `client01`. For example,
+`config/incoming/peers/client01` contains:
 
 ```text
-# full fingerprint                            template
 0123456789ABCDEF0123456789ABCDEF01234567     ro
 ```
 
-The second column names a template file in `config/incoming/`: for example,
-`ro` uses `template-ro.conf`. The generated `min` and `ro` files expose PGP
+Names are administrator-chosen labels, not authenticated hostnames; access is
+based on the verified fingerprint. Each file must contain exactly one entry.
+Comment lines beginning with `#` are allowed. Duplicate fingerprints are rejected.
+Request filenames are generated as `client01`, `client02`, and so on; hostnames
+are not supplied by the authentication protocol. At most 1024 requests are kept;
+remove or approve old requests when the limit is reached.
+
+The second column names a file in `config/incoming/templates/`: for example,
+`ro` uses `templates/ro`. The generated `min` and `ro` files expose PGP
 status and, for `ro`, the public key. You can edit them or create a named
-template such as `template-main.conf`:
+template such as `templates/main`:
 
 ```text
 # Source path in the shared tree, destination path in the peer tree, mode
@@ -236,16 +251,19 @@ may contain ASCII letters, digits, `_` and `-`. `ro` blocks writes and opening
 commands, including under directories; `rw` allows writes and commands. Reads
 of arbitrary service nodes can still have side effects. An `rw` command can
 have broad effects beyond its path, so grant it only to trusted peers.
-Unknown clients are denied; no pending request is saved. Restart the server to
+Unknown clients are denied until approved. Restart the server to
 apply additions, removals or template changes: existing connections remain
 authorized until the restart. Missing templates, invalid entries, invalid binds
 or missing source paths prevent the Tailscale service from starting.
 The config directory is beside the server executable, or the directory
 containing the selected `--boot-file`.
 
-Existing installations must add `service incoming` to `boot.tp3` and manually
-move `peers.conf` and custom `template-*.conf` files from `config/pgp/` to
-`config/incoming/` before restarting. Old files are not used automatically.
+Existing installations must add `service incoming` to `boot.tp3` if needed.
+Split existing `peers.conf` entries from `config/pgp/` or `config/incoming/`
+into individual files under `config/incoming/peers/`. Old `peers.conf` files
+are not read. Move and rename any existing `template-<name>.conf` files from either
+directory to `config/incoming/templates/<name>` before restarting (for example,
+`template-ro.conf` becomes `templates/ro`). Old template paths are not used.
 The MAUI host also supports the Incoming service, but its network listener
 remains disabled.
 
@@ -265,7 +283,7 @@ environment variable, redirected input fails instead of accepting a prompt.
 The confirmation is bounded by the connection timeout (`--wait-for-server`,
 default 60 seconds) and the server's two-minute handshake limit.
 
-Protect `peers.conf` from unauthorized modification. The shared `/config` tree
+Protect peer files from unauthorized modification. The shared `/config` tree
 can also be exposed through unauthenticated local WebDAV; disable WebDAV if
 other local users or processes must not be able to modify it.
 

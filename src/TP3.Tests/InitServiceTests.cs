@@ -90,15 +90,77 @@ public class InitServiceTests
         Assert.Equal("", await ReadFile(agent.GetTrunk(), "config", "configurable", "settings.txt"));
     }
 
-    [Fact]
-    public async Task ConfigDefaultsRejectPathsOutsideServiceDirectory()
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("nested/../../outside")]
+    [InlineData("/outside")]
+    [InlineData("nested//outside")]
+    [InlineData("nested\\outside")]
+    public async Task ConfigDefaultsRejectPathsOutsideServiceDirectory(string path)
     {
         using var configuration = new TestConfiguration();
         BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"), [("configurable", true)]);
-        var service = new ConfigurableService(new Dictionary<string, string> { ["../outside"] = "value" });
+        var service = new ConfigurableService(new Dictionary<string, string> { [path] = "value" });
         using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(configuration.Root));
         await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(agent));
         Assert.False(File.Exists(Path.Combine(configuration.Root, "outside")));
+    }
+
+    [Fact]
+    public async Task NestedConfigDefaultsAreCreatedAndPreserveExistingFiles()
+    {
+        using var configuration = new TestConfiguration();
+        Directory.CreateDirectory(configuration.Root);
+        var config = new FileSystemServiceConfiguration(configuration.Root);
+        var defaults = new Dictionary<string, string> { ["templates/ro"] = "default" };
+        await config.EnsureDefaultsAsync("incoming", defaults);
+        Assert.Equal("default", await config.ReadTextAsync("incoming", "templates/ro"));
+        await File.WriteAllTextAsync(Path.Combine(configuration.Root, "incoming", "templates", "ro"), "edited");
+        await config.EnsureDefaultsAsync("incoming", defaults);
+        Assert.Equal("edited", await config.ReadTextAsync("incoming", "templates/ro"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => config.ReadTextAsync("incoming", "templates/../peers.conf"));
+    }
+
+    [Fact]
+    public async Task NestedConfigRejectsSymlinkDirectories()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using var configuration = new TestConfiguration();
+        var serviceDirectory = Path.Combine(configuration.Root, "incoming");
+        var outside = Path.Combine(configuration.Root, "outside");
+        Directory.CreateDirectory(serviceDirectory);
+        Directory.CreateDirectory(outside);
+        Directory.CreateSymbolicLink(Path.Combine(serviceDirectory, "templates"), outside);
+        var config = new FileSystemServiceConfiguration(configuration.Root);
+        await Assert.ThrowsAsync<IOException>(() => config.EnsureDefaultsAsync("incoming",
+            new Dictionary<string, string> { ["templates/ro"] = "default" }));
+        await Assert.ThrowsAsync<IOException>(() => config.ReadTextAsync("incoming", "templates/ro"));
+        await Assert.ThrowsAsync<IOException>(() => config.EnsureDirectoryAsync("incoming", "templates"));
+        await Assert.ThrowsAsync<IOException>(() => config.ListFilesAsync("incoming", "templates"));
+        Assert.False(File.Exists(Path.Combine(outside, "ro")));
+    }
+
+    [Fact]
+    public async Task ConfigFileListingRejectsSubdirectoriesAndLinks()
+    {
+        using var configuration = new TestConfiguration();
+        Directory.CreateDirectory(configuration.Root);
+        var config = new FileSystemServiceConfiguration(configuration.Root);
+        await config.EnsureDirectoryAsync("incoming", "peers");
+        var peers = Path.Combine(configuration.Root, "incoming", "peers");
+        await File.WriteAllTextAsync(Path.Combine(peers, "client01"), "entry");
+        Assert.Equal(new[] { "client01" }, await config.ListFilesAsync("incoming", "peers"));
+        Directory.CreateDirectory(Path.Combine(peers, "nested"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => config.ListFilesAsync("incoming", "peers"));
+        Directory.Delete(Path.Combine(peers, "nested"));
+        if (!OperatingSystem.IsWindows())
+        {
+            File.CreateSymbolicLink(Path.Combine(peers, "alias"), Path.Combine(peers, "client01"));
+            await Assert.ThrowsAsync<IOException>(() => config.ListFilesAsync("incoming", "peers"));
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => config.EnsureDirectoryAsync("incoming", "../outside"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => config.ListFilesAsync("incoming", "../outside"));
     }
 
     [Fact]

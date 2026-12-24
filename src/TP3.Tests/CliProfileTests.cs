@@ -14,6 +14,15 @@ namespace TP3.Tests;
 public class CliProfileTests
 {
     [Theory]
+    [InlineData(NodeType.Directory, true, "folder/")]
+    [InlineData(NodeType.Directory, false, "folder")]
+    [InlineData(NodeType.File, true, "folder")]
+    public void ListAddsSlashOnlyForDirectoriesWhenRequested(NodeType type, bool appendSlash, string expected)
+    {
+        Assert.Equal(expected, TP3.CLI.CLI.FormatListName("folder", type, appendSlash));
+    }
+
+    [Theory]
     [InlineData("", true)]
     [InlineData("Y", true)]
     [InlineData("yes", true)]

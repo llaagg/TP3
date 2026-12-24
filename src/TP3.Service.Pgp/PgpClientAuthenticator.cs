@@ -46,7 +46,7 @@ public sealed class PgpClientAuthenticator : IClientAuthenticator
             var result = await PeerHandshake.ConnectAsync(stream, identity, identity.PublicKey, confirmServerFingerprint, cancellationToken);
             if (result.Session is null)
                 throw new UnauthorizedAccessException(
-                    $"Peer is not approved. Add fingerprint {PeerApprovalRegistry.GetFingerprint(identity.PublicKey)} to the server's peers.conf and restart.");
+                    $"Peer is not approved. Ask the server administrator to review the request for fingerprint {PeerApprovalRegistry.GetFingerprint(identity.PublicKey)}.");
             var channel = new OwnedChannel(new SignedPeerChannel(stream, result.Session), identity);
             success = true;
             return channel;

@@ -10,6 +10,9 @@ public sealed class IncomingService : BaseDirectoryNode, IService, IServiceConfi
     private PeerApprovalRegistry? approvals;
     private IReadOnlyDictionary<string, IReadOnlyList<RestrictedNamespace.Binding>>? templates;
     private INode? sharedRoot;
+    private IServiceConfiguration? configuration;
+    private readonly SemaphoreSlim requestLock = new(1, 1);
+    private const int MaxPendingRequests = 1024;
 
     public IncomingService() : base("incoming") =>
         this.Meta(MetaField.Description, "Incoming peer access policies and namespace templates.");
@@ -17,9 +20,8 @@ public sealed class IncomingService : BaseDirectoryNode, IService, IServiceConfi
     public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
         new Dictionary<string, string>
         {
-            ["peers.conf"] = "# Approved client fingerprints and template names, one per line: FINGERPRINT TEMPLATE\n# Restart TP3 to apply changes.\n",
-            ["template-min.conf"] = "bind /services/pgp/state/status /status ro\n",
-            ["template-ro.conf"] = "bind /services/pgp/state/status /status ro\nbind /services/pgp/state/public-key /services/pgp/state/public-key ro\n"
+            ["templates/min"] = "bind /services/pgp/state/status /status ro\n",
+            ["templates/ro"] = "bind /services/pgp/state/status /status ro\nbind /services/pgp/state/public-key /services/pgp/state/public-key ro\n"
         };
 
     public PeerApprovalRegistry PeerApprovals =>
@@ -30,16 +32,74 @@ public sealed class IncomingService : BaseDirectoryNode, IService, IServiceConfi
         approvals = null;
         templates = null;
         sharedRoot = null;
+        configuration = null;
         await this.EnsureDefaultsAsync(me);
         var config = me.Configuration ?? throw new InvalidOperationException("Incoming configuration is unavailable.");
-        var registry = PeerApprovalRegistry.Parse(await config.ReadTextAsync(Name, "peers.conf"));
+        await config.EnsureDirectoryAsync(Name, "peers");
+        await config.EnsureDirectoryAsync(Name, "requests");
+        var entries = new List<string>();
+        foreach (var peer in await config.ListFilesAsync(Name, "peers"))
+        {
+            var text = await config.ReadTextAsync(Name, $"peers/{peer}");
+            var lines = text.Split('\n').Where(line => !string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith('#')).ToArray();
+            if (lines.Length != 1)
+                throw new InvalidDataException($"Peer file '{peer}' must contain exactly one fingerprint and template entry.");
+            try
+            {
+                _ = PeerApprovalRegistry.Parse(lines[0]);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException($"Invalid peer file '{peer}': {ex.Message}", ex);
+            }
+            entries.Add(lines[0]);
+        }
+        var registry = PeerApprovalRegistry.Parse(string.Join('\n', entries));
         var loaded = new Dictionary<string, IReadOnlyList<RestrictedNamespace.Binding>>(StringComparer.Ordinal);
         foreach (var template in registry.Templates)
             loaded.Add(template, RestrictedNamespace.ParseTemplate(
-                await config.ReadTextAsync(Name, $"template-{template}.conf")));
+                await config.ReadTextAsync(Name, $"templates/{template}")));
         sharedRoot = me.GetTrunk() ?? throw new InvalidOperationException("The shared namespace is unavailable.");
         templates = loaded;
         approvals = registry;
+        configuration = config;
+    }
+
+    public async Task RecordRequestAsync(string fingerprint, CancellationToken cancellationToken = default)
+    {
+        var config = configuration ?? throw new InvalidOperationException("Incoming peer configuration is not initialized.");
+        _ = PeerApprovalRegistry.Parse($"{fingerprint} min");
+        await requestLock.WaitAsync(cancellationToken);
+        try
+        {
+            var requests = await config.ListFilesAsync(Name, "requests");
+            var peers = await config.ListFilesAsync(Name, "peers");
+            foreach (var (folder, names) in new[] { ("requests", requests), ("peers", peers) })
+            {
+                foreach (var name in names)
+                {
+                    var text = await config.ReadTextAsync(Name, $"{folder}/{name}");
+                    if (PeerApprovalRegistry.Parse(text).Find(fingerprint) is not null)
+                        return;
+                }
+            }
+            if (requests.Count >= MaxPendingRequests)
+                throw new InvalidOperationException("Incoming request limit reached; review or remove pending requests.");
+            var existing = new HashSet<string>(requests.Concat(peers), StringComparer.OrdinalIgnoreCase);
+            for (var number = 1; number <= int.MaxValue; number++)
+            {
+                var name = $"client{number:D2}";
+                if (existing.Contains(name))
+                    continue;
+                if (await config.CreateTextIfAbsentAsync(Name, $"requests/{name}", $"{fingerprint} min\n"))
+                    return;
+            }
+            throw new InvalidOperationException("No available name for the incoming request.");
+        }
+        finally
+        {
+            requestLock.Release();
+        }
     }
 
     public INode CreateRoot(string name)

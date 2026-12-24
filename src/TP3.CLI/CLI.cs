@@ -22,11 +22,12 @@ public static partial class CLI
         var commandPath = new Argument<string>("command-path", "TP3 command node path");
         var commandArgs = new Argument<string[]>("args", () => Array.Empty<string>(), "Arguments passed to the command node");
         var enableEmoted = new Option<bool>(new[] { "--enable-emoted", "-e" }, () => true, "Enable emoted output for file and directory types");
+        var appendDirectorySlash = new Option<bool>("--append-directory-slash", "Append / to directory names");
         var logLevel = new Option<LogLevel>("log-level", () => LogLevel.Error, "Log level for the CLI");
         var argsArgument = new Argument<string[]>("args", "Arguments to pass to the command being executed");
         var commndFile = new Argument<string>("command-file", "File containing the command to execute in the webdav mounted folder");
 
-        var listCommand = ListCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, path, enableEmoted, logLevel);
+        var listCommand = ListCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, path, enableEmoted, appendDirectorySlash, logLevel);
         listCommand.AddAlias("ls");
 
         var readCommand = ReadCommand(ipcPortOption, hostOption, profileOption, profiles, bePatientAndWaitForServer, singlePath, logLevel);
@@ -111,12 +112,14 @@ public static partial class CLI
         Option<int> bePatientAndWaitForServer, 
         Argument<string?> path, 
         Option<bool> enableEmoted, 
+        Option<bool> appendDirectorySlash,
         Option<LogLevel> logLevel)
     {
         var listCommand = new Command("list", "List the contents of a folder in the TP3 server")
         {
             logLevel,
             enableEmoted,
+            appendDirectorySlash,
             path,
         };
         listCommand.SetHandler(async (InvocationContext context) =>
@@ -124,7 +127,7 @@ public static partial class CLI
             var (host, port) = ResolveConnection(context, profiles, profileOption, hostOption, ipcPortOption);
             await ExecuteList(port, host, context.ParseResult.GetValueForOption(bePatientAndWaitForServer),
                 context.ParseResult.GetValueForOption(enableEmoted), context.ParseResult.GetValueForOption(logLevel),
-                context.ParseResult.GetValueForArgument(path));
+                context.ParseResult.GetValueForArgument(path), context.ParseResult.GetValueForOption(appendDirectorySlash));
         });
         return listCommand;
     }

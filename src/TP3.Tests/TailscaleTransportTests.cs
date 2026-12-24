@@ -38,11 +38,12 @@ public class TailscaleTransportTests
     public async Task InvalidPeerTemplatePreventsListenerStartup(string template)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"tp3-tailscale-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(Path.Combine(directory, "incoming"));
+        Directory.CreateDirectory(Path.Combine(directory, "incoming", "templates"));
+        Directory.CreateDirectory(Path.Combine(directory, "incoming", "peers"));
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "peers.conf"), $"{new string('A', 40)} custom\n");
-            await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "template-custom.conf"), template);
+            await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "peers", "client01"), $"{new string('A', 40)} custom\n");
+            await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "templates", "custom"), template);
             using var identity = new PgpService(directory);
             using var incoming = new IncomingService();
             using var tailscale = new TailScaleService(A.Fake<ITP3Logger>(), identity, incoming);
@@ -68,7 +69,7 @@ public class TailscaleTransportTests
         A.CallTo(() => agent.Configuration).Returns(configuration);
         A.CallTo(() => agent.GetTrunk()).Returns(new BaseDirectoryNode("/"));
         A.CallTo(() => configuration.ReadTextAsync(A<string>._, "settings.conf")).Returns("localhost=false");
-        A.CallTo(() => configuration.ReadTextAsync("incoming", "peers.conf")).Returns("");
+        A.CallTo(() => configuration.ListFilesAsync("incoming", "peers")).Returns(Array.Empty<string>());
         var error = new InvalidOperationException("registration failed");
         A.CallTo(() => agent.AddTransport(A<INetworkTransport>._))
             .Returns(Task.FromException<ITP3Transport>(error));

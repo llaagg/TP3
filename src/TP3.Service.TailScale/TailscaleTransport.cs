@@ -156,7 +156,10 @@ internal class TailscaleTransport : INetworkTransport
             var authentication = await PeerHandshake.AcceptAsync(stream, pgp, pgp.PublicKey,
                 policy.PeerApprovals, connectionCancellation.Token).ConfigureAwait(false);
             if (authentication.Session is null || authentication.Template is null)
+            {
+                await policy.RecordRequestAsync(authentication.Fingerprint, connectionCancellation.Token).ConfigureAwait(false);
                 return;
+            }
             using var channel = new SignedPeerChannel(stream, authentication.Session);
             var root = policy.CreateRoot(authentication.Template);
             var session = new TailscaleSession(channel, transport!, this, root);
