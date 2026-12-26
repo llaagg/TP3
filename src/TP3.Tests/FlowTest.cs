@@ -3,6 +3,7 @@ using FakeItEasy;
 using Google.Protobuf;
 using TP3.Agent.Logic.Host;
 using TP3.Agent.Logic.Transport;
+using TP3.Agent.Logic.Agent;
 using TP3.Interfaces;
 using TP3.Messages;
 using TP3.Protocol;
@@ -179,7 +180,7 @@ namespace TP3.Tests.Integration
             var fakeNetworkTransport = A.Fake<INetworkTransport>();
             ITP3Transport transport = null!;
 
-            var fakeNetworkPipe = A.Fake<INetworkPipe>();
+            var fakeNetworkPipe = A.Fake<INetworkPipe>(options => options.Implements<IInProcessPipe>());
             A.CallTo(() => fakeNetworkPipe.AgentID).Returns("agent1");
             A.CallTo(() => fakeNetworkPipe.TP3Transport).ReturnsLazily<ITP3Transport>(() => transport);
 

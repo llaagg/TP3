@@ -3,6 +3,9 @@
   <ItemGroup>
     <ProjectReference Include="..\TP3.Interfaces\TP3.Interfaces.csproj" />
     <ProjectReference Include="..\TP3.Protocol\TP3.Protocol.csproj" />
+    <ProjectReference Include="..\TP3.Logic\TP3.Logic.csproj" />
+    <ProjectReference Include="..\TP3.Service.Pgp\TP3.Service.Pgp.csproj" />
+    <ProjectReference Include="..\TP3.Service.Incoming\TP3.Service.Incoming.csproj" />
   </ItemGroup>
 
   <ItemGroup>

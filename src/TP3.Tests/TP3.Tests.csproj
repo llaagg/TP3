@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TP3.CLI\TP3.CLI.csproj" />
+    <ProjectReference Include="..\TP3.Server\TP3.Server.csproj" />
     <ProjectReference Include="..\TP3.Logic\TP3.Logic.csproj" />
     <ProjectReference Include="..\TP3.Security\TP3.Security.csproj" />
     <ProjectReference Include="..\TP3.Service.FileSystem\TP3.Service.FileSystem.csproj" />
@@ -26,6 +27,7 @@
     <ProjectReference Include="..\TP3.Service.Remote\TP3.Service.Remote.csproj" />
     <ProjectReference Include="..\TP3.Service.TailScale\TP3.Service.TailScale.csproj" />
     <ProjectReference Include="..\TP3.Service.Pgp\TP3.Service.Pgp.csproj" />
+    <ProjectReference Include="..\TP3.Service.Incoming\TP3.Service.Incoming.csproj" />
     <ProjectReference Include="..\TP3.Service.WebDav\TP3.Service.WebDav.csproj" />
     </ItemGroup>
 

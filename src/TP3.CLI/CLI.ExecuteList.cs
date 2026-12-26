@@ -9,7 +9,7 @@ namespace TP3.CLI;
 public static partial class CLI
 {
 
-    private static async Task ExecuteList(int ipcPort, string host, int waitForServer, bool enableEmoted, LogLevel logLevel, string? path)
+    private static async Task ExecuteList(int ipcPort, string host, int waitForServer, bool enableEmoted, LogLevel logLevel, string? path, bool appendDirectorySlash)
     {
         var logger = InitilizeLogger(logLevel);
         if(enableEmoted)
@@ -18,7 +18,7 @@ public static partial class CLI
         }
 
         logger.LogInformation("Connecting to TP3 server at {Host}:{Port}", host, ipcPort);
-        var ipcClient = new TP3Client(ipcPort, logger, waitForServer, host);
+        var ipcClient = CreateAuthenticatedClient(ipcPort, logger, waitForServer, host);
         await ipcClient.ConnectAsync();
         try
         {
@@ -54,22 +54,27 @@ public static partial class CLI
 
             foreach (var item in ipcClient.ReadDirectory(openResponse, logger))
             {
+                var name = FormatListName(item.Name, item.Info.NodeType, appendDirectorySlash);
                 if(enableEmoted)
                 {
                     var empote = item.Info.NodeType == NodeType.Directory ? "📁" : "📄";
-                    Console.WriteLine($"{empote} {item.Name}");
+                    Console.WriteLine($"{empote} {name}");
                 }
                 else
                 {
-                    Console.WriteLine($"{item.Name}");
+                    Console.WriteLine(name);
                 }
+
             }
         }
+
         finally
         {
             await ipcClient.DisconnectAsync().ConfigureAwait(false);
         }
     }
+    internal static string FormatListName(string name, NodeType nodeType, bool appendDirectorySlash) =>
+        appendDirectorySlash && nodeType == NodeType.Directory ? name + "/" : name;
     
     
 

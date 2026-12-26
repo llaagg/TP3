@@ -10,7 +10,7 @@ The main idea is simple: expose a virtual tree of nodes and interact with those 
 
 ```mermaid
 flowchart LR
-    subgraph laptop["Linux / Windows computer"]
+    subgraph laptop["Linux computer"]
         CLI["TP3 CLI<br/>list · read · run"]
         VPN1["Tailscale app"]
         CLI --- VPN1
@@ -18,13 +18,6 @@ flowchart LR
 
     subgraph tailnet["Your Tailscale network"]
         NET(("Private<br/>tailnet"))
-    end
-
-    subgraph phone["Android phone"]
-        VPN2["Tailscale app"]
-        MOBILE["MAUI app<br/>GUI + TP3 server"]
-        VPN2 -->|"TCP :5000"| MOBILE
-        MOBILE --> TREE1["Phone's<br/>service tree"]
     end
 
     subgraph machine["Another computer"]
@@ -35,7 +28,6 @@ flowchart LR
     end
 
     VPN1 <-->|"encrypted connection"| NET
-    NET <-->|"encrypted connection"| VPN2
     NET <-->|"encrypted connection"| EMBED
 
     classDef client fill:#213f36,stroke:#83d7af,color:#fff
@@ -43,24 +35,23 @@ flowchart LR
     classDef server fill:#423860,stroke:#d4adff,color:#fff
     classDef tree fill:#473c25,stroke:#efcf88,color:#fff
     class CLI client
-    class VPN1,VPN2,NET,EMBED network
-    class MOBILE,SERVER server
-    class TREE1,TREE2 tree
+    class VPN1,NET,EMBED network
+    class SERVER server
+    class TREE2 tree
 ```
 
 ### What you can run
 
 | Component | Purpose |
 | --- | --- |
-| **CLI** | Browse nodes, read data, and run command nodes on a local or remote TP3 server. |
+| **CLI** | Browse and read the namespace granted by a remote TP3 server. |
 | **Server** | Host a TP3 tree with services such as filesystem and LLM; optionally join a tailnet with an embedded Tailscale node. |
-| **MAUI app** | Use the GUI and host a TP3 server on Android or Windows. Android uses the installed Tailscale app for tailnet access. |
+| **MAUI app** | Host services in-process on Android or Windows. Its network listener is currently disabled. |
 
-For example, with Tailscale connected on both devices and the MAUI app open on
-Android, browse the phone's tree from a Linux computer:
+After approving a client as described below, browse its permitted namespace:
 
 ```sh
-dotnet run --project src/TP3.CLI -- list --host PHONE_TAILSCALE_NAME_OR_IP --port 5000
+dotnet run --project src/TP3.CLI -- list --host SERVER_TAILSCALE_NAME_OR_IP --port 5000
 ```
 
 ### Bash completion
@@ -88,15 +79,15 @@ unset tp3_completion
 and options, and TP3 paths for `ls`, `list`, `read`, and `run`. Path completion
 queries the selected server using the supplied host, port, and profile, with a
 one-second connection timeout. Paths containing spaces or colons can be
-completed. Directory entries containing newlines cannot be completed. Add `/`
-after a completed directory to continue browsing.
+completed. Directory entries containing newlines cannot be completed. A
+completed directory receives a trailing `/` so another Tab can browse inside.
+Connect once interactively to approve the server fingerprint before using path
+completion, which cannot prompt for approval.
 
-The MAUI and server TCP listener accepts connections only from loopback or
-Tailscale address ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`); other
-network sources are rejected. This source-address filter is not authentication
-and does not prove a peer's identity. TP3 authentication is not yet implemented,
-so also restrict tailnet access with Tailscale policies and protect the server
-from untrusted local processes.
+The standalone listener requires an approved PGP identity and uses Tailscale
+for encryption. The MAUI listener is disabled until a Tailscale-only Android
+listener can be verified. Restrict tailnet access with Tailscale policies and
+protect the server from untrusted local processes.
 
 ## What TP3 Is
 
@@ -173,8 +164,7 @@ SMS functionality also requires a device that supports sending SMS messages.
 On Android, the app starts a foreground service and holds a partial wake lock
 while hosting, increasing battery usage. Allow notifications to see its status;
 stop the app through Android's active-apps controls to stop background hosting.
-Android or Tailscale battery restrictions and Doze can still interrupt network
-access; adjust battery settings for both apps if needed.
+Android battery restrictions and Doze can still interrupt background hosting.
 
 Pushing a version tag such as `v1.2.3` publishes server and CLI archives to
 the corresponding GitHub Release. Each is built self-contained, trimmed, and
@@ -210,32 +200,106 @@ due to a Windows dependency compilation failure.
 
 The standalone server enables Tailscale by default on port 5000. Comment out
 `service tailscale` in its generated `boot.tp3` to disable it. Set `port` in
-`config/tail-scale-service/settings.conf` and restart to change the port. Enable
-IPC in `boot.tp3` and set its port in `config/ipc-service/settings.conf`
-(default 5001). Configuration is generated beside the server executable.
+`config/tail-scale-service/settings.conf` and restart to change the port.
+The PGP and Incoming services must be enabled. Configuration is generated beside
+the server executable.
 It listens for TP3 connections on an embedded
 Tailscale node named `tp3-<machine-name>` (lowercase). Set `TS_AUTHKEY` for initial registration, or follow the login URL
 in the server logs. The node's persistent state (including its private key) is stored under
 the current user's local application data directory in `lyrascale/<node-name>`; protect this directory.
 Listener startup runs in the background; check the logs for Tailscale readiness
 or startup errors. Stop the standalone server with Ctrl+C or SIGTERM.
-On a machine connected to the same tailnet, use the CLI with the server's tailnet address or
-MagicDNS name and the selected port:
+### Allow a client
 
-```sh
-dotnet run --project src/TP3.Server -- run
-dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 list
-dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 read /path/to/file
-dotnet run --project src/TP3.CLI -- --host tp3-MACHINE_NAME --port 5000 run /path/to/command
+The Incoming service creates `config/incoming/peers/`. Obtain the client's full
+fingerprint with `tp3 identity` and verify it through a trusted channel. When an
+unknown client completes authentication, the server denies access and writes a
+request in `config/incoming/requests/`, such as `client01`. Verify the
+fingerprint, review or change its template, then move the file to
+`config/incoming/peers/` and restart the server. Requests default to `min`;
+moving one grants the access defined by that template. You can instead create
+a peer file manually, named for its hostname; for a localhost or unknown
+hostname, use a unique name such as `client01`. For example,
+`config/incoming/peers/client01` contains:
+
+```text
+0123456789ABCDEF0123456789ABCDEF01234567     ro
 ```
 
-The CLI uses the machine's existing Tailscale connection; it does not join the tailnet itself.
-Without `--host`, it connects to localhost on port 5000 by default. Local access is
-disabled by default for new server configurations: set
-`localhost=true` in `/config/tail-scale-service/settings.conf` and restart to enable a listener on
-`127.0.0.1` at the Tailscale port. Local connections are not Tailscale-authenticated.
-New boot files disable `service attached`; existing files are not changed, so disable
-it separately if enabled to avoid a port conflict. Tailnet access is subject to the tailnet's access policies.
+Names are administrator-chosen labels, not authenticated hostnames; access is
+based on the verified fingerprint. Each file must contain exactly one entry.
+Comment lines beginning with `#` are allowed. Duplicate fingerprints are rejected.
+Request filenames are generated as `client01`, `client02`, and so on; hostnames
+are not supplied by the authentication protocol. At most 1024 requests are kept;
+remove or approve old requests when the limit is reached.
+
+The second column names a file in `config/incoming/templates/`: for example,
+`ro` uses `templates/ro`. The generated `min` and `ro` files expose PGP
+status and, for `ro`, the public key. You can edit them or create a named
+template such as `templates/main`:
+
+```text
+# Source path in the shared tree, destination path in the peer tree, mode
+bind /services/pgp/state /identity ro
+bind /services/example/state /data rw
+```
+
+Each template starts with an empty root. Lines must be `bind <source>
+<destination> ro|rw`; quote paths containing spaces. Referenced sources must
+exist when the server starts, after the init script has run. The template name
+may contain ASCII letters, digits, `_` and `-`. `ro` blocks writes and opening
+commands, including under directories; `rw` allows writes and commands. Reads
+of arbitrary service nodes can still have side effects. An `rw` command can
+have broad effects beyond its path, so grant it only to trusted peers.
+Unknown clients are denied until approved. Restart the server to
+apply additions, removals or template changes: existing connections remain
+authorized until the restart. Missing templates, invalid entries, invalid binds
+or missing source paths prevent the Tailscale service from starting.
+The config directory is beside the server executable, or the directory
+containing the selected `--boot-file`.
+
+Existing installations must add `service incoming` to `boot.tp3` if needed.
+Split existing `peers.conf` entries from `config/pgp/` or `config/incoming/`
+into individual files under `config/incoming/peers/`. Old `peers.conf` files
+are not read. Move and rename any existing `template-<name>.conf` files from either
+directory to `config/incoming/templates/<name>` before restarting (for example,
+`template-ro.conf` becomes `templates/ro`). Old template paths are not used.
+The MAUI host also supports the Incoming service, but its network listener
+remains disabled.
+
+The server fingerprint is available locally at
+`/services/pgp/state/fingerprint` to trusted in-process callers (and through
+local WebDAV if enabled). On the CLI's first connection to a hostname, verify
+the displayed fingerprint through a trusted channel, then confirm `[Y/n]`.
+The CLI stores the approved fingerprint by hostname in `known-hosts.json`
+under the client identity directory. Later connections check it without
+prompting; a changed fingerprint is rejected. After verifying an intentional
+server key change, remove the hostname's entry from that file and reconnect.
+Keep the file protected against unauthorized changes.
+
+For unattended CLI use, set `TP3_SERVER_FINGERPRINT` to a verified fingerprint.
+It must also match any saved fingerprint. Without a saved fingerprint or this
+environment variable, redirected input fails instead of accepting a prompt.
+The confirmation is bounded by the connection timeout (`--wait-for-server`,
+default 60 seconds) and the server's two-minute handshake limit.
+
+Protect peer files from unauthorized modification. The shared `/config` tree
+can also be exposed through unauthenticated local WebDAV; disable WebDAV if
+other local users or processes must not be able to modify it.
+
+The client uses its existing Tailscale connection and binds its socket to the
+Tailscale interface before connecting, then checks the binding and both endpoint
+addresses. Client connections currently require Linux; other platforms fail
+closed because their Tailscale interface binding is not yet implemented.
+Connections also fail closed if the interface cannot be identified or bound.
+Client identity is stored under the local application data
+directory in `TP3/client`; set `TP3_IDENTITY_DIR` to use another directory.
+The GTK GUI and remote attachments still require `TP3_SERVER_FINGERPRINT` and
+do not use the CLI's known-hosts file.
+Older clients cannot connect. Attached and IPC listeners are disabled; comment
+out `service attached` and `service ipc` in existing boot files, and keep
+`localhost=false` in Tailscale settings. Tailnet access remains subject to
+Tailscale policies.
 The global `--host`, `--port` and `--wait-for-server` options can appear before
 or after the CLI command; `--ipc-port` and `-i` are aliases for its `--port`.
 Use `--` to pass option-like arguments to a `run` node.
@@ -260,11 +324,13 @@ use `127.0.0.1` and `5000`. Names are case-sensitive. `profile use` persists the
 current selection; removing it clears the selection. `--profile` selects a
 profile for one invocation without changing the current one. Explicit `--host`
 and `--port` override the corresponding profile values. With no selected
-profile the CLI uses its original localhost defaults.
+profile the CLI uses its original localhost defaults, which cannot connect
+until changed to a Tailscale host.
 
 In VS Code, launch `Server & GUI GTK` to connect the GTK client to
 `tp3-flamingo:5000`. Change the GUI target's host and port to match the server
-when necessary. If the GUI starts before Tailscale is ready, use its Connect button.
+when necessary, and set `TP3_SERVER_FINGERPRINT` in its environment. If the GUI
+starts before Tailscale is ready, use its Connect button.
 
 ## Local WebDAV access
 
@@ -290,13 +356,13 @@ require a restart. Set `automount=false` to serve WebDAV without mounting;
 mount failures prevent startup and are reported in the server logs.
 
 On Linux, Dolphin can also open `webdav://localhost:19080/` directly.
-The listener is local-only and unauthenticated, so other local users and
-processes can access the tree. It supports browsing, reading, and writing
+The listener only accepts loopback connections and is unauthenticated, so other
+local users and processes can access the tree. It supports browsing, reading, and writing
 existing nodes, but not creating or deleting files or directories.
 
 ## SQLite database service
 
-The MAUI host exposes `/services/database/control` by default; the standalone
+The MAUI host provides `/services/database/control` to in-process services by default; the standalone
 server does not. Databases are separate `.db` files in the MAUI app's data
 directory under `databases`. The service can also be constructed with a different
 directory. Database names use
@@ -305,19 +371,10 @@ Existing SQLite files in that directory can be used without creating them again.
 
 Commands return JSON when read. `list-databases`, `create-database`,
 `list-tables`, and `drop-table` accept plain text requests; the other database
-commands accept JSON objects; `update-where` and `delete-where` are JSON commands matched by `where` (the generic `update` and `delete` act on an id). For example, with an
-agent exposing the database service and IPC enabled:
-
-```sh
-dotnet run --project src/TP3.CLI -- run /services/database/control/meta-get Description control select
-dotnet run --project src/TP3.CLI -- run /services/database/control/create-database example
-dotnet run --project src/TP3.CLI -- run /services/database/control/list-databases
-dotnet run --project src/TP3.CLI -- run /services/database/control/create-table '{"database":"example","table":"people","columns":[{"name":"id","type":"INTEGER","primaryKey":true},{"name":"name","type":"TEXT","notNull":true}]}'
-dotnet run --project src/TP3.CLI -- run /services/database/control/list-tables example
-dotnet run --project src/TP3.CLI -- run /services/database/control/insert '{"database":"example","table":"people","values":{"id":1,"name":"Ada"}}'
-dotnet run --project src/TP3.CLI -- run /services/database/control/select '{"database":"example","table":"people","where":{"id":1}}'
-dotnet run --project src/TP3.CLI -- run /services/database/control/drop-table example people
-```
+commands accept JSON objects; `update-where` and `delete-where` are JSON commands
+matched by `where` (the generic `update` and `delete` act on an id). The current
+The generated default network templates do not expose these nodes; custom
+templates can grant access explicitly.
 
 | Command | Request fields | Response |
 | --- | --- | --- |
@@ -349,9 +406,8 @@ guaranteed; use a unique column for stable pagination. SQLite constraints and
 foreign keys are enforced.
 Command failures are returned as TP3 errors.
 
-**Security:** TP3 authentication is not yet implemented. Anyone who can reach
-the server can read, modify, or drop these tables. Restrict access to trusted
-networks and protect the database directory.
+**Security:** Local WebDAV remains unauthenticated and is not constrained by
+TP3 templates. Protect local access and the database directory.
 
 ## Additional Docs
 

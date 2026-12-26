@@ -3,11 +3,45 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using TP3.Messages;
 using TP3.Protocol.Client;
+using TP3.Service.Pgp;
 
 namespace TP3.CLI;
 
 public static partial class CLI
 {
+    private static TP3Client CreateAuthenticatedClient(int port, ITP3Logger logger, int timeout, string host)
+    {
+        var pin = Environment.GetEnvironmentVariable("TP3_SERVER_FINGERPRINT");
+        var identityDirectory = PgpClientAuthenticator.IdentityDirectoryFromEnvironment();
+        var knownHosts = new KnownHosts(identityDirectory);
+        var authenticator = new PgpClientAuthenticator(identityDirectory, (fingerprint, cancellationToken) =>
+        {
+            if (!string.IsNullOrWhiteSpace(pin) && !fingerprint.Equals(pin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Server fingerprint does not match TP3_SERVER_FINGERPRINT.");
+            return knownHosts.ConfirmAsync(host, fingerprint, token =>
+                string.IsNullOrWhiteSpace(pin)
+                    ? ConfirmServerFingerprintAsync(host, port, fingerprint, Console.In, Console.Error,
+                        Console.IsInputRedirected, token)
+                    : Task.FromResult(true), cancellationToken);
+        });
+        return new(port, logger, timeout, host, authenticator);
+    }
+
+    internal static async Task<bool> ConfirmServerFingerprintAsync(string host, int port, string fingerprint,
+        TextReader input, TextWriter output, bool inputRedirected, CancellationToken cancellationToken)
+    {
+        if (inputRedirected)
+            throw new InvalidOperationException("Interactive fingerprint confirmation requires a terminal. Set TP3_SERVER_FINGERPRINT for non-interactive use.");
+        await output.WriteLineAsync($"Server {host}:{port} PGP fingerprint: {fingerprint}");
+        await output.WriteLineAsync("Verify this fingerprint through a trusted channel before approving.");
+        await output.WriteAsync("Approve connection? [Y/n] ");
+        await output.FlushAsync(cancellationToken);
+        var answer = await input.ReadLineAsync(cancellationToken);
+        return answer is not null && (string.IsNullOrWhiteSpace(answer) ||
+            answer.Trim().Equals("y", StringComparison.OrdinalIgnoreCase) ||
+            answer.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase));
+    }
+
     public static ITP3Logger InitilizeLogger(LogLevel logLevel)
     {
         var loggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(builder =>

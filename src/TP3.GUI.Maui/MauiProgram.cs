@@ -11,8 +11,8 @@ public static class MauiProgram
 		var available = new List<(string Name, bool Enabled)>
 		{
 			("filesystem", true), ("database", true), ("llm", true), ("remotes", true),
-			("attached", true), ("webdav", true), ("ipc", false), ("personal-system", true),
-			("init-service", true), ("pgp", true), ("name-spaces", true)
+			("attached", false), ("webdav", true), ("ipc", false), ("personal-system", true),
+			("init-service", true), ("pgp", true), ("incoming", true), ("name-spaces", true)
 		};
 #if ANDROID
 		available.Add(("mobile", true));
@@ -40,21 +40,15 @@ public static class MauiProgram
 		if (boot.IsEnabled("name-spaces")) builder.Services.AddSingleton<IService, TP3.Logic.Templates.NameSpacesService>();
 		if (boot.IsEnabled("filesystem")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.FileSystem.FileSystemService(boot.ConfigDirectory));
 		if (boot.IsEnabled("pgp")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Pgp.PgpService(boot.ConfigDirectory));
+		if (boot.IsEnabled("incoming")) builder.Services.AddSingleton<IService, TP3.Service.Incoming.IncomingService>();
 		if (boot.IsEnabled("database")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
 			Path.Combine(FileSystem.AppDataDirectory, "databases")));
 		if (boot.IsEnabled("llm")) builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
 		if (boot.IsEnabled("remotes")) builder.Services.AddSingleton<IService, TP3.Service.Remote.RemotesService>();
-		if (boot.IsEnabled("attached")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Attached.AttachedService(
-			port: TP3Consts.DefaultServerPort,
-			logger: _.GetRequiredService<ITP3Logger>()
-		));
+		if (boot.IsEnabled("attached") || boot.IsEnabled("ipc"))
+			throw new InvalidOperationException("The attached and IPC listeners are disabled. Disable them in boot.tp3.");
 		if (boot.IsEnabled("webdav")) builder.Services.AddSingleton<IService>(provider => new TP3.Service.WebDav.WebDavService(
 			logger: provider.GetRequiredService<ITP3Logger>()));
-		if (boot.IsEnabled("ipc")) builder.Services.AddSingleton<IService>(serviceProvider =>
-			{
-				return new TP3.Service.IPC.IpcService(
-					serviceProvider.GetRequiredService<ITP3Logger>());
-			});
 		if (boot.IsEnabled("personal-system")) builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
 #if ANDROID
 		if (boot.IsEnabled("mobile")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(

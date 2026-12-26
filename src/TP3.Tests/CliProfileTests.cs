@@ -14,6 +14,84 @@ namespace TP3.Tests;
 public class CliProfileTests
 {
     [Theory]
+    [InlineData(NodeType.Directory, true, "folder/")]
+    [InlineData(NodeType.Directory, false, "folder")]
+    [InlineData(NodeType.File, true, "folder")]
+    public void ListAddsSlashOnlyForDirectoriesWhenRequested(NodeType type, bool appendSlash, string expected)
+    {
+        Assert.Equal(expected, TP3.CLI.CLI.FormatListName("folder", type, appendSlash));
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("Y", true)]
+    [InlineData("yes", true)]
+    [InlineData("n", false)]
+    [InlineData("cancel", false)]
+    public async Task FingerprintPromptAcceptsOnlyConfirmation(string answer, bool expected)
+    {
+        using var output = new StringWriter();
+        var accepted = await TP3.CLI.CLI.ConfirmServerFingerprintAsync("server", 5000,
+            new string('A', 40), new StringReader(answer + "\n"), output, false, CancellationToken.None);
+        Assert.Equal(expected, accepted);
+        Assert.Contains(new string('A', 40), output.ToString());
+    }
+
+    [Fact]
+    public async Task KnownHostsStoresConfirmedHostAndRejectsChanges()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-known-hosts-{Guid.NewGuid():N}");
+        try
+        {
+            var hosts = new KnownHosts(directory);
+            var calls = 0;
+            Task<bool> Approve(CancellationToken _) { calls++; return Task.FromResult(true); }
+            Assert.True(await hosts.ConfirmAsync("Server.Example", new string('A', 40), Approve, CancellationToken.None));
+            Assert.True(await new KnownHosts(directory).ConfirmAsync("server.example", new string('A', 40), Approve, CancellationToken.None));
+            Assert.Equal(1, calls);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                hosts.ConfirmAsync("server.example", new string('B', 40), Approve, CancellationToken.None));
+            Assert.Equal(1, calls);
+            Assert.False(await hosts.ConfirmAsync("other", new string('B', 40), _ => Task.FromResult(false), CancellationToken.None));
+            Assert.True(await hosts.ConfirmAsync("other", new string('B', 40), Approve, CancellationToken.None));
+            Assert.True(await hosts.ConfirmAsync("server.example", new string('A', 40), Approve, CancellationToken.None));
+            Assert.Equal(2, calls);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FingerprintPromptRejectsRedirectedInputAndEndOfInput()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TP3.CLI.CLI.ConfirmServerFingerprintAsync(
+            "host", 5000, new string('A', 40), new StringReader("y"), TextWriter.Null, true, CancellationToken.None));
+        Assert.False(await TP3.CLI.CLI.ConfirmServerFingerprintAsync(
+            "host", 5000, new string('A', 40), new StringReader(""), TextWriter.Null, false, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CorruptKnownHostsFailsWithoutPromptOrOverwrite()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"tp3-known-hosts-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "known-hosts.json");
+        const string invalid = "{\"server\":\"BAD\"}";
+        try
+        {
+            await File.WriteAllTextAsync(path, invalid);
+            var hosts = new KnownHosts(directory);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                hosts.ConfirmAsync("server", new string('A', 40), _ => throw new Exception("Unexpected prompt"), CancellationToken.None));
+            Assert.Equal(invalid, await File.ReadAllTextAsync(path));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("completion")]
     public async Task CompletionCommandPrintsBashScript(string command)
     {
@@ -23,6 +101,29 @@ public class CliProfileTests
         Assert.Contains("_tp3_complete()", output);
         Assert.Contains("complete -F _tp3_complete tp3", output);
         Assert.DoesNotContain("complete -F _tp3_complete tp3 TP3.CLI", output);
+    }
+
+    [Fact]
+    public async Task BashCompletesIdentityCommand()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var start = new ProcessStartInfo("bash")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("source <(dotnet \"$1\" completion --type bash); COMP_WORDS=(tp3 id); COMP_CWORD=1; _tp3_complete; printf '%s\\n' \"${COMPREPLY[@]}\"");
+        start.ArgumentList.Add("bash");
+        start.ArgumentList.Add(typeof(TP3.CLI.CLI).Assembly.Location);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Failed to start Bash.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+        Assert.Equal("", await error);
+        Assert.Equal("identity\n", await output);
     }
 
     [Theory]
@@ -129,47 +230,9 @@ public class CliProfileTests
             args.AddRange(["--wait-for-server", "3"]);
             if (command == "run") args.AddRange(["--", "--profile", "argument"]);
 
-            var protocol = A.Fake<ITP3Transport>();
-            using var transport = new TailscaleTransport(A.Fake<ITP3Logger>(), 1234);
-            await transport.Init(protocol);
-            string? commandInput = null;
-            A.CallTo(() => protocol.Route(A<INetworkPipe>._, A<TP3Message>._))
-                .ReturnsLazily((INetworkPipe session, TP3Message request) =>
-                {
-                    var response = new TP3Message { Tag = request.Tag };
-                    switch (request.PayloadCase)
-                    {
-                        case TP3Message.PayloadOneofCase.AttachRequest:
-                            response.AttachResponse = new TP3AttachResponse();
-                            break;
-                        case TP3Message.PayloadOneofCase.WalkRequest:
-                            response.Tag = request.WalkRequest.NewTag;
-                            response.WalkResponse = new TP3WalkResponse();
-                            response.WalkResponse.Infos.Add(new NodeInfo { NodeType = NodeType.File });
-                            break;
-                        case TP3Message.PayloadOneofCase.OpenRequest:
-                            response.OpenResponse = new TP3OpenResponse { Info = new NodeInfo { NodeType = command == "list" ? NodeType.Directory : NodeType.File } };
-                            break;
-                        case TP3Message.PayloadOneofCase.ReadRequest:
-                            response.ReadResponse = new TP3ReadResponse { Data = ByteString.Empty };
-                            break;
-                        case TP3Message.PayloadOneofCase.WriteRequest:
-                            commandInput = request.WriteRequest.Data.ToStringUtf8();
-                            response.WriteResponse = new TP3WriteResponse();
-                            break;
-                        default:
-                            throw new InvalidOperationException($"Unexpected request: {request.PayloadCase}");
-                    }
-                    return transport.Send(session, response);
-                });
-
             var cli = fixture.Run(args.ToArray());
-            using var server = await listener.AcceptTcpClientAsync(timeout.Token);
-            var handler = transport.HandleClientAsync(server.GetStream());
-            Assert.Equal(0, await cli.WaitAsync(timeout.Token));
-            await handler.WaitAsync(timeout.Token);
-            if (command == "run")
-                Assert.Equal("--profile argument" + Environment.NewLine, commandInput);
+            Assert.NotEqual(0, await cli.WaitAsync(timeout.Token));
+            Assert.False(listener.Pending());
             Assert.Equal(current, new ProfileStore(fixture.Path).Load().CurrentProfile);
         }
         finally

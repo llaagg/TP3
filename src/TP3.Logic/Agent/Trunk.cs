@@ -39,7 +39,7 @@ public partial class Trunk : INode
         return [serviceDirectory];
     }
 
-    public void Bind(string source, string destination)
+    public void Bind(string source, string destination, bool writable = true)
     {
         var sourcePath = ParseAbsolutePath(source);
         var destinationPath = ParseAbsolutePath(destination);
@@ -54,7 +54,22 @@ public partial class Trunk : INode
             ValidateDestinationType(destinationPath, sourceNode);
 
             var binding = GetOrCreateBinding(destinationPath);
-            binding.Node = sourceNode;
+            binding.Node = writable ? sourceNode : new PermissionNode(sourceNode, false);
+            binding.Children.Clear();
+        }
+    }
+
+    internal void BindExternal(INode source, string destination, bool writable)
+    {
+        var destinationPath = ParseAbsolutePath(destination);
+        if (destinationPath.Length == 0)
+            throw new ArgumentException("Binding over the namespace root is not supported.");
+        lock (sync)
+        {
+            ValidateDestinationParents(destinationPath);
+            ValidateDestinationType(destinationPath, source);
+            var binding = GetOrCreateBinding(destinationPath);
+            binding.Node = new PermissionNode(source, writable);
             binding.Children.Clear();
         }
     }

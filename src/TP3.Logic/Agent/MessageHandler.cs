@@ -23,6 +23,26 @@ public class MessageHandler
 
     public async Task Handle(INetworkPipe incomingTransport, TP3Message request)
     {
+        if (incomingTransport is not IInProcessPipe and not IRestrictedPeerPipe)
+        {
+            await router.Respond(this.agent, CreateErrorMessage(request.Tag, "authentication_required"), incomingTransport);
+            return;
+        }
+        if (incomingTransport is IRestrictedPeerPipe restricted)
+        {
+            if (!restricted.IsAccessAllowed)
+            {
+                await router.Respond(this.agent, CreateErrorMessage(request.Tag, "access_revoked"), incomingTransport);
+                return;
+            }
+            if (request.PayloadCase == TP3Message.PayloadOneofCase.WriteRequest &&
+                Trunk.Unwrap(incomingTransport.TP3Transport.GetNode(incomingTransport, request.Tag)) is not PermissionNode { Writable: true })
+            {
+                await router.Respond(this.agent, CreateErrorMessage(request.Tag, "access_denied"), incomingTransport);
+                return;
+            }
+        }
+
         if (request.Signature is not null)
         {
             await router.Respond(this.agent, CreateErrorMessage(request.Tag, "signed_messages_not_supported"), incomingTransport);
@@ -195,6 +215,9 @@ public class MessageHandler
         }
 
         var node = incomingTransport.TP3Transport.GetNode(incomingTransport, tag);
+        if (incomingTransport is IRestrictedPeerPipe && node.NodeType == NodeType.Command &&
+            Trunk.Unwrap(node) is not PermissionNode { Writable: true })
+            return CreateErrorMessage(tag, "access_denied");
         try{
             var data = await incomingTransport.TP3Transport.GetData(incomingTransport, tag);
 
@@ -246,13 +269,14 @@ public class MessageHandler
     {
         var result = new TP3AttachResponse();
 
-        // check auth
-#warning TODO: auth
-
-        var trunk = incomingNetworkSession is ISharedNamespacePipe
-            ? this.agent.GetTrunk()
-            : incomingNetworkSession.TP3Transport.GetOrCreateNamespace(
-                incomingNetworkSession, () => new SessionNamespace(this.agent.GetTrunk()));
+        var trunk = incomingNetworkSession switch
+        {
+            ISharedNamespacePipe => this.agent.GetTrunk(),
+            IRestrictedPeerPipe restricted => incomingNetworkSession.TP3Transport.GetOrCreateNamespace(
+                incomingNetworkSession, () => restricted.RestrictedRoot),
+            _ => incomingNetworkSession.TP3Transport.GetOrCreateNamespace(
+                incomingNetworkSession, () => new SessionNamespace(this.agent.GetTrunk()))
+        };
 
         // register Tag
         incomingNetworkSession.TP3Transport.AttachTag(tag, trunk, incomingNetworkSession);

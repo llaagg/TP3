@@ -25,6 +25,7 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
         var state = new BaseDirectoryNode("state");
         state.AddChild(new StreamNode(() => identity is null ? "uninitialized" : "initialized", "status"));
         state.AddChild(new StreamNode(() => GetIdentity().PublicKey, "public-key"));
+        state.AddChild(new StreamNode(() => PeerApprovalRegistry.GetFingerprint(PublicKey), "fingerprint"));
         var control = new BaseDirectoryNode("control");
         control.AddChild(new InitializeCommand(this)
             .Meta(MetaField.Description, "Initialize once. Input: PGP user ID as text. Output: initialization status."));
@@ -35,10 +36,17 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
 
     public async Task Init(IAgent me)
     {
-        await Initialize($"{Environment.UserName}@{Environment.MachineName}");
+        await EnsureInitializedAsync();
     }
 
-    public Task Start() => Task.CompletedTask;
+    public Task<bool> EnsureInitializedAsync() => Initialize($"{Environment.UserName}@{Environment.MachineName}");
+
+    public string PublicKey => GetIdentity().PublicKey;
+    public Task Start()
+    {
+        _ = PublicKey;
+        return Task.CompletedTask;
+    }
     public Task Stop() => Task.CompletedTask;
     public void Dispose() => gate.Dispose();
 

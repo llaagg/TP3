@@ -9,6 +9,7 @@
   <Project Path="TP3.Service.Attached/TP3.Service.Attached.csproj" />
   <Project Path="TP3.Service.DataBase/TP3.Service.DataBase.csproj" />
   <Project Path="TP3.Service.FileSystem/TP3.Service.FileSystem.csproj" />
+  <Project Path="TP3.Service.Incoming/TP3.Service.Incoming.csproj" />
   <Project Path="TP3.Service.IPC/TP3.Service.IPC.csproj" />
   <Project Path="TP3.Service.Mobile/TP3.Service.Mobile.csproj" />
   <Project Path="TP3.Service.PS/TP3.Service.PS.csproj" />

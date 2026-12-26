@@ -11,23 +11,42 @@ public class TP3Client
     private int ipcPort = 5001;
     private readonly ITP3Logger? logger;
     private TcpClient? tcpClient;
-    private NetworkStream? stream;
+    private IAuthenticatedChannel? channel;
+    private readonly IClientAuthenticator? authenticator;
+    private readonly Action<Socket> validateConnection;
+    private readonly Action<Socket> bindConnection;
+    private readonly Action<string> validateHost;
     private readonly int waitForServer;
     private readonly string host;
 
-    public TP3Client(int ipcPort = 5000, ITP3Logger? logger=null, int waitForServer=0, string host = "127.0.0.1")
+    public TP3Client(int ipcPort = 5000, ITP3Logger? logger=null, int waitForServer=0,
+        string host = "127.0.0.1", IClientAuthenticator? authenticator = null)
+        : this(ipcPort, logger, waitForServer, host, authenticator, TailscaleConnection.ValidateHost,
+            TailscaleConnection.Bind, TailscaleConnection.Validate)
+    {
+    }
+
+    internal TP3Client(int ipcPort, ITP3Logger? logger, int waitForServer,
+        string host, IClientAuthenticator? authenticator, Action<string> validateHost,
+        Action<Socket> bindConnection, Action<Socket> validateConnection)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
         this.ipcPort = ipcPort;
         this.logger = logger;
         this.waitForServer = waitForServer;
         this.host = host;
+        this.authenticator = authenticator;
+        this.validateHost = validateHost ?? throw new ArgumentNullException(nameof(validateHost));
+        this.bindConnection = bindConnection ?? throw new ArgumentNullException(nameof(bindConnection));
+        this.validateConnection = validateConnection ?? throw new ArgumentNullException(nameof(validateConnection));
     }
 
     public int IpcPort { get => ipcPort; set => ipcPort = value; }
 
     public async Task ConnectAsync()
     {
+        if (authenticator is null)
+            throw new InvalidOperationException("A TP3 client authenticator is required.");
         logger?.LogInformation("Connecting to TP3 server at {Host}:{Port}...", host, IpcPort);
 
         if (tcpClient?.Connected == true)
@@ -39,6 +58,8 @@ public class TP3Client
         tcpClient = new TcpClient();
         try
         {
+            validateHost(host);
+            bindConnection(tcpClient.Client);
             using var timeout = new CancellationTokenSource();
             if (waitForServer > 0)
             {
@@ -52,7 +73,8 @@ public class TP3Client
             {
                 throw new TimeoutException($"Timed out connecting to TP3 server at {host}:{ipcPort}.");
             }
-            stream = tcpClient.GetStream();
+            validateConnection(tcpClient.Client);
+            channel = await authenticator.AuthenticateAsync(tcpClient.GetStream(), timeout.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -68,9 +90,8 @@ public class TP3Client
     {
         EnsureConnected();
 
-        var packet = TP3Serializer.SerializeBytes(message);
-        logger?.LogInformation("Sending message to IPC server: {Message}", message);
-        await stream!.WriteAsync(packet.AsMemory(0, packet.Length)).ConfigureAwait(false);
+        logger?.LogInformation("Sending message to TP3 server: {PayloadCase}", message.PayloadCase);
+        await channel!.WriteAsync(message).ConfigureAwait(false);
         
     }
 
@@ -78,8 +99,8 @@ public class TP3Client
     {
         logger?.LogInformation("Disconnecting from IPC server on port {IpcPort}...", ipcPort);
 
-        stream?.Dispose();
-        stream = null;
+        channel?.Dispose();
+        channel = null;
 
         tcpClient?.Close();
         tcpClient?.Dispose();
@@ -99,7 +120,7 @@ public class TP3Client
             TP3Message response;
             try
             {
-                response = await TP3Serializer.ReadMessageAsync(stream!, CancellationToken.None).ConfigureAwait(false);
+                response = await channel!.ReadAsync().ConfigureAwait(false);
             }
             catch (EndOfStreamException)
             {
@@ -119,7 +140,7 @@ public class TP3Client
 
     private void EnsureConnected()
     {
-        if (tcpClient?.Connected != true || stream is null)
+        if (tcpClient?.Connected != true || channel is null)
         {
             throw new InvalidOperationException("IPC client is not connected.");
         }

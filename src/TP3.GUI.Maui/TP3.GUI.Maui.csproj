@@ -109,6 +109,7 @@
       <ProjectReference Include="..\TP3.Service.Attached\TP3.Service.Attached.csproj" />
       <ProjectReference Include="..\TP3.Service.PS\TP3.Service.PS.csproj" />
       <ProjectReference Include="..\TP3.Service.Pgp\TP3.Service.Pgp.csproj" />
+      <ProjectReference Include="..\TP3.Service.Incoming\TP3.Service.Incoming.csproj" />
     </ItemGroup>
 
     <Target Name="CopyBlazorWebViewFrameworkFiles" AfterTargets="Build">

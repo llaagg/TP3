@@ -3,6 +3,8 @@ using System.Net.Sockets;
 using TP3.Agent.Logic.Protocol;
 using TP3.Messages;
 using TP3.Protocol;
+using TP3.Interfaces;
+using TP3.Service.Pgp;
 
 namespace TP3.Service.Remote;
 
@@ -12,7 +14,7 @@ internal sealed class RemoteTcpClient : IDisposable
     private readonly TcpClient tcpClient;
     private readonly SemaphoreSlim sendLock = new(1, 1);
     private readonly string rootTag;
-    private NetworkStream? stream;
+    private IAuthenticatedChannel? channel;
     private bool connected;
 
     public RemoteTcpClient(ITP3Logger? logger, string host, int port)
@@ -39,8 +41,12 @@ internal sealed class RemoteTcpClient : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
+            TailscaleConnection.ValidateHost(Host);
+            TailscaleConnection.Bind(tcpClient.Client);
             await tcpClient.ConnectAsync(Host, Port, timeout.Token).ConfigureAwait(false);
-            stream = tcpClient.GetStream();
+            TailscaleConnection.Validate(tcpClient.Client);
+            channel = await PgpClientAuthenticator.FromEnvironment()
+                .AuthenticateAsync(tcpClient.GetStream(), timeout.Token).ConfigureAwait(false);
             connected = true;
             await AttachAsync(timeout.Token).ConfigureAwait(false);
         }
@@ -169,12 +175,11 @@ internal sealed class RemoteTcpClient : IDisposable
         await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var packet = TP3Serializer.SerializeBytes(request);
-            await stream!.WriteAsync(packet.AsMemory(0, packet.Length), cancellationToken).ConfigureAwait(false);
+            await channel!.WriteAsync(request, cancellationToken).ConfigureAwait(false);
 
             while (true)
             {
-                var response = await TP3Serializer.ReadMessageAsync(stream!, cancellationToken).ConfigureAwait(false);
+                var response = await channel.ReadAsync(cancellationToken).ConfigureAwait(false);
                 if (response.Tag == request.Tag || response.Tag == request.WalkRequest?.NewTag)
                 {
                     return response;
@@ -189,7 +194,7 @@ internal sealed class RemoteTcpClient : IDisposable
 
     private void EnsureConnected()
     {
-        if (!connected || stream is null)
+        if (!connected || channel is null)
         {
             throw new InvalidOperationException("Remote TCP client is not connected.");
         }
@@ -197,7 +202,7 @@ internal sealed class RemoteTcpClient : IDisposable
 
     public void Dispose()
     {
-        stream?.Dispose();
+        channel?.Dispose();
         tcpClient.Dispose();
         sendLock.Dispose();
     }

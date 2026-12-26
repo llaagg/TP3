@@ -8,7 +8,8 @@ using TP3.Protocol.Crud;
 
 namespace TP3.Agent.Logic.Agent;
 
-internal interface ISharedNamespacePipe { }
+internal interface IInProcessPipe { }
+internal interface ISharedNamespacePipe : IInProcessPipe { }
 
 internal sealed class LocalTp3FileClient(IAgent agent, ITP3Logger? logger) : ITp3FileClient
 {

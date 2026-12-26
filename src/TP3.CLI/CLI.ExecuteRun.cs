@@ -39,7 +39,7 @@ public static partial class CLI
     private static async Task ExecuteRun(int ipcPort, string host, int waitForServer, string commandPath, string[] args, LogLevel level)
     {
         var logger = InitilizeLogger(level);
-        var ipcClient = new TP3Client(ipcPort, logger, waitForServer, host);
+        var ipcClient = CreateAuthenticatedClient(ipcPort, logger, waitForServer, host);
 
         await ipcClient.ConnectAsync().ConfigureAwait(false);
         try

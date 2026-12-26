@@ -20,9 +20,9 @@ public class NameSpacesService : BaseDirectoryNode, IService
                 "Bind an existing TP3 file or directory to another absolute path in the session namespace " +
                 "(or the shared namespace when run locally by the agent). " +
                 "Missing destination directories are created; an existing destination is replaced and must have a compatible type. " +
-                "Input: source and destination paths separated by whitespace. Paths may be double-quoted with backslash escapes. " +
+                "Input: source and destination paths followed by optional ro or rw (default rw). Paths may be double-quoted with backslash escapes. " +
                 "Output: Bind complete.")
-            .Meta(MetaField.Arguments, "<source> <destination>")
+            .Meta(MetaField.Arguments, "<source> <destination> [ro|rw]")
             .Meta(MetaField.SampleOutput, "Bind complete."));
         this.AddMetaNodes(control);
         AddChild(control);
@@ -44,9 +44,15 @@ public class NameSpacesService : BaseDirectoryNode, IService
 
         protected override async Task HandleParamsArgsCommand(Stream output, params string[]? args)
         {
-            if (args is null || args.Length != 2)
-                throw new ArgumentException("Bind requires a source and destination path.");
-            getNamespace().Bind(args[0], args[1]);
+            if (args is null || args.Length is < 2 or > 3)
+                throw new ArgumentException("Bind requires a source, destination and optional ro or rw.");
+            var writable = args.Length == 2 ? true : args[2] switch
+            {
+                "ro" => false,
+                "rw" => true,
+                _ => throw new ArgumentException("Bind mode must be ro or rw.")
+            };
+            getNamespace().Bind(args[0], args[1], writable);
             using var writer = new StreamWriter(output, leaveOpen: true) { AutoFlush = true };
             await writer.WriteAsync("Bind complete.\n");
         }

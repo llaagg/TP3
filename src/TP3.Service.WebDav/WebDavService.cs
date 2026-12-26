@@ -260,6 +260,13 @@ public class WebDavService : BaseDirectoryNode, IService, IServiceConfigDefaults
     {
         var request = context.Request;
         var response = context.Response;
+        if (request.RemoteEndPoint is not { Address: var remoteAddress } ||
+            !IPAddress.IsLoopback(remoteAddress.IsIPv4MappedToIPv6 ? remoteAddress.MapToIPv4() : remoteAddress))
+        {
+            response.StatusCode = (int)HttpStatusCode.Forbidden;
+            response.Close();
+            return;
+        }
         response.Headers["DAV"] = "1";
         response.Headers["MS-Author-Via"] = "DAV";
 
@@ -717,6 +724,14 @@ public class WebDavService : BaseDirectoryNode, IService, IServiceConfigDefaults
         {
             prefix += "/";
         }
+
+        if (!Uri.TryCreate(prefix, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            !(uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+              (IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address))))
+            throw new ArgumentException("WebDAV requires a localhost or loopback IP listener prefix.", nameof(configuredPrefix));
 
         return prefix;
     }
