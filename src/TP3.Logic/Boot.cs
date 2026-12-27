@@ -4,15 +4,16 @@ using TP3.Service.FileSystem;
 
 public static class Boot
 {
-    public static string Run(string? initFile = null, ITP3Logger? logger = null, bool bindSelf = true)
+    public static string Run(
+        string? initFile = null, 
+        ITP3Logger? logger = null)
     {
         var path = Path.GetFullPath(initFile ?? Path.Combine(AppContext.BaseDirectory, "init"));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (!File.Exists(path))
         {
-            var binding = bindSelf
-                ? $"bind {TP3PathArguments.Escape(FileSystemService.ToServicePath(path))} /config/init"
-                : "# Add TP3 commands to run at startup.";
+            var binding = $"bind {TP3PathArguments.Escape(FileSystemService.ToServicePath(path))} /config/init";
+
             CreateIfMissing(path, string.Join(Environment.NewLine,
                 "#####",
                 "# TP3",

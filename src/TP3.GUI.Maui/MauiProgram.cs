@@ -10,9 +10,18 @@ public static class MauiProgram
 		var bootFilePath = Path.Combine(FileSystem.AppDataDirectory, "config", "boot.tp3");
 		var available = new List<(string Name, bool Enabled)>
 		{
-			("filesystem", true), ("database", true), ("llm", true), ("remotes", true),
-			("attached", false), ("webdav", true), ("ipc", false), ("personal-system", true),
-			("init-service", true), ("pgp", true), ("incoming", true), ("name-spaces", true)
+			("filesystem", true), 
+			("database", true), 
+			("llm", true), 
+			("remotes", false),
+			("attached", false), 
+			("webdav", false), 
+			("ipc", false), 
+			("personal-system", true),
+			("init-service", true), 
+			("pgp", true), 
+			("incoming", true), 
+			("name-spaces", true)
 		};
 #if ANDROID
 		available.Add(("mobile", true));
@@ -51,9 +60,13 @@ public static class MauiProgram
 			logger: provider.GetRequiredService<ITP3Logger>()));
 		if (boot.IsEnabled("personal-system")) builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
 #if ANDROID
-		if (boot.IsEnabled("mobile")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Mobile.MobileService(
-			AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, AndroidSmsSender.GetSimCards, AndroidSmsSender.AuthorizeSimCards,
-			AndroidSmsSender.GetPermissions));
+		if (boot.IsEnabled("mobile")) 
+			builder.Services.AddSingleton<IService>(
+				_ => new TP3.Service.Mobile.MobileService(
+				AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, 
+				AndroidSmsSender.GetSimCards, 
+				AndroidSmsSender.AuthorizeSimCards,
+				AndroidSmsSender.GetPermissions));
 #endif
 		if (boot.IsEnabled("init-service")) builder.Services.AddSingleton<IService>(_ => new InitService(boot.InitFile, !boot.IsEnabled("filesystem")));
 

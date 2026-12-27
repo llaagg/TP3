@@ -14,6 +14,7 @@ using TP3.Service.TailScale;
 using TP3.Service.Pgp;
 using TP3.Service.Incoming;
 using TP3.Service.WebDav;
+using TP3.Protocol.Base;
 
 namespace TP3.CLI;
 
@@ -55,19 +56,49 @@ public static class ServerCommandLine
         return rootCommand.InvokeAsync(args);
     }
 
-    private static async Task ExecuteStart(string bootFile, ITP3Logger logger)
+    public delegate T ServiceCreator<T>()
+        where T : IService;
+
+    public static IList<(bool DefaultEnabled, ServiceCreator<IService>)>
+        Services(ILogger logger)
     {
-        logger.LogInformation("Starting server.");
+        var listOfServices = new List<(bool DefaultEnabled, ServiceCreator<IService>)>
+        {
+            (true, () => new InitService("", false)),
+            (true, () => new FileSystemService("")),
+            (true, () => new RemotesService(null!)),
+            (true, () => new LLMService()),
+            (true, () => new PgpService("")),
+            (true, () => new IncomingService()),
+            (true, () => new WebDavService(logger: null!)),
+            (true, () => new NameSpacesService())
+        };
+        return listOfServices;
+    }
 
+    public static string InitFile { get; private set; }
 
-        logger.LogInformation("Running boot...");
+    public static (Tp3ServiceProvider, BootServices Boot) ServiceInitizalization(string bootFile,
+        ITP3Logger logger)
+    {
         var boot = BootServices.Load(bootFile,
         [
-            ("init-service", true), ("filesystem", true), ("remotes", true), ("llm", true),
-            ("attached", false), ("ipc", false), ("tailscale", true), ("pgp", true), ("incoming", true),
-            ("webdav", true), ("name-spaces", true)
+            ("init-service", true),
+            ("filesystem", true),
+            ("remotes", true),
+            ("llm", true),
+            ("attached", false),
+            ("ipc", false),
+            ("tailscale", true),
+            ("pgp", true),
+            ("incoming", true),
+            ("webdav", true),
+            ("name-spaces", true)
         ]);
-        Boot.Run(boot.InitFile, logger, bindSelf: false);
+
+        InitFile = boot.InitFile;
+        Boot.Run(boot.InitFile, logger);
+
         var services = new Tp3ServiceProvider([]);
         if (boot.IsEnabled("name-spaces")) services.Add(new NameSpacesService());
         InitService? initService = null;
@@ -76,16 +107,21 @@ public static class ServerCommandLine
             initService = new InitService(boot.InitFile, !boot.IsEnabled("filesystem"));
             services.Add(initService);
         }
-        if (boot.IsEnabled("filesystem")) services.Add(new FileSystemService(boot.ConfigDirectory));
-        if (boot.IsEnabled("remotes")) services.Add(new RemotesService(logger));
-        if (boot.IsEnabled("llm")) services.Add(new LLMService());
+        if (boot.IsEnabled("filesystem"))
+            services.Add(new FileSystemService(boot.ConfigDirectory));
+        if (boot.IsEnabled("remotes"))
+            services.Add(new RemotesService(logger));
+        if (boot.IsEnabled("llm"))
+            services.Add(new LLMService());
         if (boot.IsEnabled("attached") || boot.IsEnabled("ipc"))
             throw new InvalidOperationException("The attached and IPC listeners are disabled; use the Tailscale listener.");
         var pgp = boot.IsEnabled("pgp") ? new PgpService(boot.ConfigDirectory) : null;
-        if (pgp is not null) services.Add(pgp);
+        if (pgp is not null)
+            services.Add(pgp);
         var incoming = boot.IsEnabled("incoming") ? new IncomingService() : null;
         if (incoming is not null) services.Add(incoming);
-        if (boot.IsEnabled("webdav")) services.Add(new WebDavService(logger: logger));
+        if (boot.IsEnabled("webdav"))
+            services.Add(new WebDavService(logger: logger));
 
         if (boot.IsEnabled("tailscale"))
         {
@@ -95,20 +131,40 @@ public static class ServerCommandLine
             logger.LogInformation("Tailscale service added.");
         }
 
+        return (services, boot);
+    }
+
+    private static async Task ExecuteStart(string bootFile, ITP3Logger logger)
+    {
+        logger.LogInformation("Starting server.");
+        logger.LogInformation("Running boot...");
+
+        var (services, boot) =
+            ServiceInitizalization(bootFile, logger);
+
         using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
-                    services.Services.ToArray(), new FileSystemServiceConfiguration(boot.ConfigDirectory)
+                    services.Services.ToArray(),
+                    new FileSystemServiceConfiguration(boot.ConfigDirectory)
         );
 
         logger.LogInformation("Initializing agent host...");
         boot.Bind(ah);
         await ah.Init();
 
+        var initService = services.Services.FirstOrDefault(s => s is InitService) as InitService;
         if (initService is not null)
         {
             logger.LogInformation("Running init...");
             await initService.RunInit(Console.Out);
         }
 
+        using PosixSignalRegistration? sigterm = 
+            await MainLoop(logger, ah);
+        
+    }
+
+    private static async Task<PosixSignalRegistration?> MainLoop(ITP3Logger logger, Agent.Logic.Agent.Agent ah)
+    {
         var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ConsoleCancelEventHandler onCancel = (_, e) =>
         {
@@ -116,13 +172,14 @@ public static class ServerCommandLine
             shutdown.TrySetResult();
         };
         Console.CancelKeyPress += onCancel;
-        using var sigterm = !OperatingSystem.IsWindows()
-            ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
-            {
-                context.Cancel = true;
-                shutdown.TrySetResult();
-            })
-            : null;
+        var sigterm = !OperatingSystem.IsWindows()
+                    ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+                    {
+                        context.Cancel = true;
+                        shutdown.TrySetResult();
+                    })
+                    : null;
+
         try
         {
             logger.LogInformation("Starting agent host...");
@@ -135,5 +192,7 @@ public static class ServerCommandLine
             Console.CancelKeyPress -= onCancel;
             await ah.Stop();
         }
+
+        return sigterm;
     }
 }
