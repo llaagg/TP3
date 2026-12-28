@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using TP3.Interfaces;
 using TP3.Protocol.Crud;
 using TP3.Service.FileSystem;
 
@@ -86,4 +88,59 @@ public static class Boot
         return new BootServices(path, enabled);
     }
 
+    public static (Tp3ServiceProvider, BootServices Boot) ServiceInitizalization(string bootFile,
+        ITP3Logger logger, List<IServiceDescriptor> listOfServiceFactories)
+    {   
+        
+
+        var availbleServiceName = 
+            listOfServiceFactories.Select(f => (Name: f.ServiceName, Enabled:f.DefaultEnabled)).ToList();
+
+        var bootResult = Boot.Load(bootFile, availbleServiceName);
+
+        Boot.Run(bootResult.InitFile, logger);
+
+        var enabledServices = listOfServiceFactories
+            .Where(f => bootResult.IsEnabled(f.ServiceName))
+            .Select(f => f.Create())
+            .ToArray();
+
+        var services = new Tp3ServiceProvider(enabledServices);
+
+        return (services, bootResult);
+    }
+
+
+    public static async Task<PosixSignalRegistration?> MainLoop(ITP3Logger logger, IAgent ah)
+    {
+        var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            shutdown.TrySetResult();
+        };
+        Console.CancelKeyPress += onCancel;
+        var sigterm = !OperatingSystem.IsWindows()
+                    ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+                    {
+                        context.Cancel = true;
+                        shutdown.TrySetResult();
+                    })
+                    : null;
+
+        try
+        {
+            logger.LogInformation("Starting agent host...");
+            await ah.Start();
+            logger.LogInformation("Agent services started; listeners may still be connecting. Press Ctrl+C to exit.");
+            await shutdown.Task;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+            await ah.Stop();
+        }
+
+        return sigterm;
+    }
 }

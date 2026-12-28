@@ -17,11 +17,11 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             ["settings.conf"] = $"# Restart to apply changes. Localhost access is disabled.{Environment.NewLine}port=5000{Environment.NewLine}localhost=false{Environment.NewLine}"
         };
 
-    public TailScaleService(ITP3Logger logger, IIdentityHandler? identity = null, IIncommingHandler? incoming = null)
+    public TailScaleService(ITP3Logger logger)
     {
         this.logger = logger;
-        this.identity = identity;
-        this.incoming = incoming;
+        this.identity = null;
+        this.incoming = null;
 
         this.Meta(MetaField.Description, "TailScale service");
         this.Meta(MetaField.UTFSymbol, "🌀");

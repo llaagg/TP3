@@ -52,16 +52,8 @@ public static partial class ServerCommandLine
         return rootCommand.InvokeAsync(args);
     }
 
-
-    public static List<IServiceDescriptor> ServiceFactories { get; private set; } =
-        new List<IServiceDescriptor>();
-
-
-    public static string InitFile { get; private set; }
-
-    public static (Tp3ServiceProvider, BootServices Boot) ServiceInitizalization(string bootFile,
-        ITP3Logger logger)
-    {   
+    private static async Task ExecuteStart(string bootFile, ITP3Logger logger)
+    {
         var listOfServiceFactories = new List<IServiceDescriptor>
         {
             new ServiceDescriptor<InitService>(true,
@@ -91,30 +83,9 @@ public static partial class ServerCommandLine
                 "ipc") 
         };
 
-        var availbleServiceName = 
-            listOfServiceFactories.Select(f => (Name: f.ServiceName, Enabled:f.DefaultEnabled)).ToList();
-
-        var bootResult = Boot.Load(bootFile, availbleServiceName);
-
-        InitFile = bootResult.InitFile;
-        Boot.Run(bootResult.InitFile, logger);
-
-        var enabledServices = listOfServiceFactories
-            .Where(f => bootResult.IsEnabled(f.ServiceName))
-            .Select(f => f.Create())
-            .ToArray();
-
-        var services = new Tp3ServiceProvider(enabledServices);
-
-        return (services, bootResult);
-    }
-
-    private static async Task ExecuteStart(string bootFile, ITP3Logger logger)
-    {
         logger.LogInformation("Starting server.");
-        logger.LogInformation("Running boot...");
 
-        var (services, boot) = ServiceInitizalization(bootFile, logger);
+        var (services, boot) = Boot.ServiceInitizalization(bootFile, logger, listOfServiceFactories);
 
         using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
                     services.Services.ToArray(),
@@ -133,40 +104,6 @@ public static partial class ServerCommandLine
         }
 
         using PosixSignalRegistration? sigterm =
-            await MainLoop(logger, ah);
-
-    }
-
-    private static async Task<PosixSignalRegistration?> MainLoop(ITP3Logger logger, Agent.Logic.Agent.Agent ah)
-    {
-        var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        ConsoleCancelEventHandler onCancel = (_, e) =>
-        {
-            e.Cancel = true;
-            shutdown.TrySetResult();
-        };
-        Console.CancelKeyPress += onCancel;
-        var sigterm = !OperatingSystem.IsWindows()
-                    ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
-                    {
-                        context.Cancel = true;
-                        shutdown.TrySetResult();
-                    })
-                    : null;
-
-        try
-        {
-            logger.LogInformation("Starting agent host...");
-            await ah.Start();
-            logger.LogInformation("Agent services started; listeners may still be connecting. Press Ctrl+C to exit.");
-            await shutdown.Task;
-        }
-        finally
-        {
-            Console.CancelKeyPress -= onCancel;
-            await ah.Stop();
-        }
-
-        return sigterm;
+            await Boot.MainLoop(logger, ah);
     }
 }
