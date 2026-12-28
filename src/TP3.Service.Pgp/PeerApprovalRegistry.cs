@@ -2,9 +2,11 @@ using System.Text;
 using Org.BouncyCastle.Bcpg;
 using Org.BouncyCastle.Bcpg.OpenPgp;
 
+using TP3.Interfaces;
+
 namespace TP3.Service.Pgp;
 
-public sealed class PeerApprovalRegistry
+public sealed class PeerApprovalRegistry : IPeerApprovalRegistry
 {
     private const int MaxPublicKeyBytes = 65536;
     private readonly Dictionary<string, string> approvals;

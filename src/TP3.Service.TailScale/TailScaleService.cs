@@ -1,7 +1,5 @@
-﻿using TP3.Interfaces;
+using TP3.Interfaces;
 using TP3.Protocol.Base;
-using TP3.Service.Pgp;
-using TP3.Service.Incoming;
 
 namespace TP3.Service.TailScale;
 
@@ -10,8 +8,8 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
     private ITP3Logger logger;
     private TailscaleTransport? transport;
     private BaseDirectoryNode control;
-    private readonly PgpService? identity;
-    private readonly IncomingService? incoming;
+    private IIdentityHandler? identity;
+    private IIncommingHandler? incoming;
 
     public IReadOnlyDictionary<string, string> DefaultConfigFiles { get; } =
         new Dictionary<string, string>
@@ -19,7 +17,7 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             ["settings.conf"] = $"# Restart to apply changes. Localhost access is disabled.{Environment.NewLine}port=5000{Environment.NewLine}localhost=false{Environment.NewLine}"
         };
 
-    public TailScaleService(ITP3Logger logger, PgpService? identity = null, IncomingService? incoming = null)
+    public TailScaleService(ITP3Logger logger, IIdentityHandler? identity = null, IIncommingHandler? incoming = null)
     {
         this.logger = logger;
         this.identity = identity;
@@ -57,11 +55,16 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             throw new InvalidDataException("The unauthenticated localhost listener is no longer supported; set localhost=false.");
         var port = ServiceSettings.Port(settings, 5000);
 
-        var pgp = identity ?? throw new InvalidOperationException("The PGP service must be enabled for Tailscale access.");
-        var policy = incoming ?? throw new InvalidOperationException("The incoming service must be enabled for Tailscale access.");
-        _ = policy.PeerApprovals;
-        var newTransport = new TailscaleTransport(this.logger, port, identity: pgp,
-            incoming: policy);
+        var resolvedIdentity = this.identity ?? FindService<IIdentityHandler>(me)
+            ?? throw new InvalidOperationException("The identity handler must be provided.");
+        var resolvedIncoming = this.incoming ?? FindService<IIncommingHandler>(me)
+            ?? throw new InvalidOperationException("The incoming handler must be provided.");
+        _ = resolvedIncoming.PeerApprovals;
+
+        this.identity = resolvedIdentity;
+        this.incoming = resolvedIncoming;
+
+        var newTransport = new TailscaleTransport(this.logger, port, identity: resolvedIdentity, incoming: resolvedIncoming);
         try
         {
             await me.AddTransport(newTransport);
@@ -88,5 +91,11 @@ public class TailScaleService : BaseDirectoryNode, IService, IServiceConfigDefau
             this.transport.Stop();
             await this.transport.WaitForStopAsync();
         }
+    }
+
+    private static T? FindService<T>(IAgent agent) where T : class
+    {
+        var servicesNode = agent.GetTrunk()?.Children?.FirstOrDefault(c => c.Name == "services");
+        return servicesNode?.Children?.OfType<T>().FirstOrDefault();
     }
 }

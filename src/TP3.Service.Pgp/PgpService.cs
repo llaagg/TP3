@@ -10,7 +10,7 @@ using TP3.Security;
 
 namespace TP3.Service.Pgp;
 
-public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
+public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IIdentityHandler
 {
     private readonly string directory;
     private readonly string identityPath;
@@ -42,6 +42,17 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography
     public Task<bool> EnsureInitializedAsync() => Initialize($"{Environment.UserName}@{Environment.MachineName}");
 
     public string PublicKey => GetIdentity().PublicKey;
+
+    public async Task<PeerAcceptResult> AcceptAsync(Stream stream, IPeerApprovalRegistry peerApprovals,
+        CancellationToken cancellationToken = default)
+    {
+        if (peerApprovals is not PeerApprovalRegistry registry)
+            throw new ArgumentException("Expected a PGP peer approval registry.", nameof(peerApprovals));
+        var result = await PeerHandshake.AcceptAsync(stream, this, PublicKey, registry, cancellationToken)
+            .ConfigureAwait(false);
+        var channel = result.Session is null ? null : new SignedPeerChannel(stream, result.Session);
+        return new PeerAcceptResult(result.Fingerprint, result.Template, channel);
+    }
     public Task Start()
     {
         _ = PublicKey;

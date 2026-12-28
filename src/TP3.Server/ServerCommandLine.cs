@@ -1,24 +1,20 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.Runtime.InteropServices;
-using Microsoft.Extensions.Logging;
-using TP3.Agent.Logic.Host;
-using TP3.Agent.Logic.Transport;
 using TP3.Logic.Templates;
-using TP3.Service.Attached;
 using TP3.Service.FileSystem;
-using TP3.Service.IPC;
 using TP3.Service.LLM;
 using TP3.Service.Remote;
 using TP3.Service.TailScale;
 using TP3.Service.Pgp;
 using TP3.Service.Incoming;
 using TP3.Service.WebDav;
-using TP3.Protocol.Base;
+using TP3.Service.Attached;
+using TP3.Service.IPC;
 
 namespace TP3.CLI;
 
-public static class ServerCommandLine
+public static partial class ServerCommandLine
 {
     public static Task<int> RunAsync(string[] args, ITP3Logger logger)
     {
@@ -56,82 +52,61 @@ public static class ServerCommandLine
         return rootCommand.InvokeAsync(args);
     }
 
-    public delegate T ServiceCreator<T>()
-        where T : IService;
 
-    public static IList<(bool DefaultEnabled, ServiceCreator<IService>)>
-        Services(ILogger logger)
-    {
-        var listOfServices = new List<(bool DefaultEnabled, ServiceCreator<IService>)>
-        {
-            (true, () => new InitService("", false)),
-            (true, () => new FileSystemService("")),
-            (true, () => new RemotesService(null!)),
-            (true, () => new LLMService()),
-            (true, () => new PgpService("")),
-            (true, () => new IncomingService()),
-            (true, () => new WebDavService(logger: null!)),
-            (true, () => new NameSpacesService())
-        };
-        return listOfServices;
-    }
+    public static List<IServiceDescriptor> ServiceFactories { get; private set; } =
+        new List<IServiceDescriptor>();
+
 
     public static string InitFile { get; private set; }
 
     public static (Tp3ServiceProvider, BootServices Boot) ServiceInitizalization(string bootFile,
         ITP3Logger logger)
-    {
-        var boot = BootServices.Load(bootFile,
-        [
-            ("init-service", true),
-            ("filesystem", true),
-            ("remotes", true),
-            ("llm", true),
-            ("attached", false),
-            ("ipc", false),
-            ("tailscale", true),
-            ("pgp", true),
-            ("incoming", true),
-            ("webdav", true),
-            ("name-spaces", true)
-        ]);
-
-        InitFile = boot.InitFile;
-        Boot.Run(boot.InitFile, logger);
-
-        var services = new Tp3ServiceProvider([]);
-        if (boot.IsEnabled("name-spaces")) services.Add(new NameSpacesService());
-        InitService? initService = null;
-        if (boot.IsEnabled("init-service"))
+    {   
+        var listOfServiceFactories = new List<IServiceDescriptor>
         {
-            initService = new InitService(boot.InitFile, !boot.IsEnabled("filesystem"));
-            services.Add(initService);
-        }
-        if (boot.IsEnabled("filesystem"))
-            services.Add(new FileSystemService(boot.ConfigDirectory));
-        if (boot.IsEnabled("remotes"))
-            services.Add(new RemotesService(logger));
-        if (boot.IsEnabled("llm"))
-            services.Add(new LLMService());
-        if (boot.IsEnabled("attached") || boot.IsEnabled("ipc"))
-            throw new InvalidOperationException("The attached and IPC listeners are disabled; use the Tailscale listener.");
-        var pgp = boot.IsEnabled("pgp") ? new PgpService(boot.ConfigDirectory) : null;
-        if (pgp is not null)
-            services.Add(pgp);
-        var incoming = boot.IsEnabled("incoming") ? new IncomingService() : null;
-        if (incoming is not null) services.Add(incoming);
-        if (boot.IsEnabled("webdav"))
-            services.Add(new WebDavService(logger: logger));
+            new ServiceDescriptor<InitService>(true,
+                () => new InitService(Path.Combine(Path.GetDirectoryName(bootFile)!, "init"), false),
+                "init-service"),
+            new ServiceDescriptor<FileSystemService>(true, () => new FileSystemService(Path.GetDirectoryName(bootFile)!),
+                "filesystem"),
+            new ServiceDescriptor<PgpService>(true, () => new PgpService(Path.GetDirectoryName(bootFile)!),
+                "pgp"),
+            new ServiceDescriptor<IncomingService>(true, () => new IncomingService(),
+                "incoming"),
+            new ServiceDescriptor<NameSpacesService>(true, () => new NameSpacesService(),
+                "name-spaces"),
+            new ServiceDescriptor<TailScaleService>(true, () => new TailScaleService(logger: logger),
+                "tailscale"),
 
-        if (boot.IsEnabled("tailscale"))
-        {
-            services.Add(new TailScaleService(logger, pgp ??
-                throw new InvalidOperationException("The PGP service must be enabled for Tailscale access."), incoming ??
-                throw new InvalidOperationException("Enable service incoming in boot.tp3 for Tailscale access.")));
-            logger.LogInformation("Tailscale service added.");
-        }
+            new ServiceDescriptor<RemotesService>(true, () => new RemotesService(logger),
+                "remotes"),
+            new ServiceDescriptor<LLMService>(true, () => new LLMService(),
+                "llm"),
+            
+            new ServiceDescriptor<WebDavService>(false, () => new WebDavService(logger: logger),
+                "webdav"),
+            new ServiceDescriptor<AttachedService>(false, () => new AttachedService(logger: logger),
+                "attached"),
+            new ServiceDescriptor<IpcService>(false, () => new IpcService(logger: logger),
+                "ipc") 
+        };
 
-        return (services, boot);
+        var availbleServiceName = 
+            listOfServiceFactories.Select(f => (Name: f.ServiceName, Enabled:f.DefaultEnabled)).ToList();
+
+        var bootResult = Boot.Load(bootFile, availbleServiceName);
+
+        InitFile = bootResult.InitFile;
+        Boot.Run(bootResult.InitFile, logger);
+
+        var enabledServices = listOfServiceFactories
+            .Where(f => bootResult.IsEnabled(f.ServiceName))
+            .Select(f => f.Create())
+            .ToArray();
+
+        var services = new Tp3ServiceProvider(enabledServices);
+
+        return (services, bootResult);
     }
 
     private static async Task ExecuteStart(string bootFile, ITP3Logger logger)
@@ -139,8 +114,7 @@ public static class ServerCommandLine
         logger.LogInformation("Starting server.");
         logger.LogInformation("Running boot...");
 
-        var (services, boot) =
-            ServiceInitizalization(bootFile, logger);
+        var (services, boot) = ServiceInitizalization(bootFile, logger);
 
         using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
                     services.Services.ToArray(),
@@ -158,9 +132,9 @@ public static class ServerCommandLine
             await initService.RunInit(Console.Out);
         }
 
-        using PosixSignalRegistration? sigterm = 
+        using PosixSignalRegistration? sigterm =
             await MainLoop(logger, ah);
-        
+
     }
 
     private static async Task<PosixSignalRegistration?> MainLoop(ITP3Logger logger, Agent.Logic.Agent.Agent ah)

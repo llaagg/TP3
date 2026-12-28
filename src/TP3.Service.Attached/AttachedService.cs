@@ -6,11 +6,11 @@ namespace TP3.Service.Attached;
 
 public class AttachedService: BaseDirectoryNode, IService
 {
-    private readonly ITP3Logger logger;
+    private readonly ITP3Logger? logger;
     private readonly int port;
     private TcpServerTransport? transport;
 
-    public AttachedService(int port, ITP3Logger logger)
+    public AttachedService(int port = 6001, ITP3Logger? logger= null!)
         : base($"attached")
     {
         this.port = port;

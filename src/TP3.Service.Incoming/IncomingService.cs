@@ -5,7 +5,7 @@ using TP3.Service.Pgp;
 
 namespace TP3.Service.Incoming;
 
-public sealed class IncomingService : BaseDirectoryNode, IService, IServiceConfigDefaults
+public sealed class IncomingService : BaseDirectoryNode, IService, IServiceConfigDefaults, IIncommingHandler
 {
     private PeerApprovalRegistry? approvals;
     private IReadOnlyDictionary<string, IReadOnlyList<RestrictedNamespace.Binding>>? templates;
@@ -26,6 +26,8 @@ public sealed class IncomingService : BaseDirectoryNode, IService, IServiceConfi
 
     public PeerApprovalRegistry PeerApprovals =>
         approvals ?? throw new InvalidOperationException("Incoming peer configuration is not initialized.");
+
+    IPeerApprovalRegistry IIncommingHandler.PeerApprovals => PeerApprovals;
 
     public async Task Init(IAgent me)
     {

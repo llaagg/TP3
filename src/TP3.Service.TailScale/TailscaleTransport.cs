@@ -1,29 +1,25 @@
 using Lyrascale;
 using System.Net;
 using System.Net.Sockets;
-using TP3.Agent.Logic.Protocol;
 using TP3.Interfaces;
 using TP3.Messages;
-using TP3.Agent.Logic.Agent;
-using TP3.Service.Pgp;
-using TP3.Service.Incoming;
 
 namespace TP3.Service.TailScale;
 
-internal class TailscaleTransport : INetworkTransport
+internal partial class TailscaleTransport : INetworkTransport
 {
     private readonly ITP3Logger logger;
     private readonly int port;
     private readonly bool localhost;
-    private readonly PgpService? identity;
-    private readonly IncomingService? incoming;
+    private readonly IIdentityHandler? identity;
+    private readonly IIncommingHandler? incoming;
     private readonly CancellationTokenSource cancellation = new();
     private ITP3Transport? transport;
     private int started;
     private Task? runTask;
 
-    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false, PgpService? identity = null,
-        IncomingService? incoming = null)
+    public TailscaleTransport(ITP3Logger logger, int port, bool localhost = false, IIdentityHandler? identity = null,
+        IIncommingHandler? incoming = null)
     {
         this.logger = logger;
         this.port = port;
@@ -153,14 +149,17 @@ internal class TailscaleTransport : INetworkTransport
             var pgp = identity ?? throw new InvalidOperationException("A PGP identity is required.");
             var policy = incoming ?? throw new InvalidOperationException("Incoming service is required.");
             using var connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-            var authentication = await PeerHandshake.AcceptAsync(stream, pgp, pgp.PublicKey,
-                policy.PeerApprovals, connectionCancellation.Token).ConfigureAwait(false);
-            if (authentication.Session is null || authentication.Template is null)
+
+            var authentication = await pgp.AcceptAsync(stream, policy.PeerApprovals, connectionCancellation.Token)
+                .ConfigureAwait(false);
+
+            if (authentication.Channel is null || authentication.Template is null)
             {
+                authentication.Channel?.Dispose();
                 await policy.RecordRequestAsync(authentication.Fingerprint, connectionCancellation.Token).ConfigureAwait(false);
                 return;
             }
-            using var channel = new SignedPeerChannel(stream, authentication.Session);
+            using var channel = authentication.Channel;
             var root = policy.CreateRoot(authentication.Template);
             var session = new TailscaleSession(channel, transport!, this, root);
             var registered = false;
@@ -230,24 +229,5 @@ internal class TailscaleTransport : INetworkTransport
     public void Dispose()
     {
         Stop();
-    }
-
-    private sealed class TailscaleSession : IRestrictedPeerPipe
-    {
-        public TailscaleSession(SignedPeerChannel channel, ITP3Transport transport, INetworkTransport networkTransport,
-            INode root)
-        {
-            Channel = channel;
-            TP3Transport = transport;
-            Transport = networkTransport;
-            RestrictedRoot = root;
-        }
-
-        public SignedPeerChannel Channel { get; }
-        public INode RestrictedRoot { get; }
-        public bool IsAccessAllowed => true;
-        public INetworkTransport Transport { get; }
-        public ITP3Transport TP3Transport { get; }
-        public string AgentID { get; } = Guid.NewGuid().ToString("N");
     }
 }
