@@ -10,9 +10,10 @@ using TP3.Security;
 
 namespace TP3.Service.Pgp;
 
-public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IIdentityHandler
+public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IIdentityHandler, IServiceConfigDefaults
 {
     private const string DirectoryPath = "/config/pgp";
+    private const string IdentityFile = "identity.json";
     private const string IdentityPath = "/config/pgp/identity.json";
     private readonly SemaphoreSlim gate = new(1, 1);
     private ITp3FileClient? files;
@@ -37,13 +38,26 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
 
     public async Task Init(IAgent me)
     {
+        await this.EnsureDefaultsAsync(me);
+
         files = me.Files;
+        
         await EnsureInitializedAsync();
     }
 
     public Task<bool> EnsureInitializedAsync() => Initialize($"{Environment.UserName}@{Environment.MachineName}");
 
     public string PublicKey => GetIdentity().PublicKey;
+
+    public IReadOnlyDictionary<string, string> DefaultConfigFiles  {
+        get
+        {
+            return new Dictionary<string, string>
+            {
+                { IdentityFile, "{}" }
+            };
+        }
+    }
 
     public async Task<PeerAcceptResult> AcceptAsync(Stream stream, IPeerApprovalRegistry peerApprovals,
         CancellationToken cancellationToken = default)
@@ -63,7 +77,7 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
     public Task Stop() => Task.CompletedTask;
     public void Dispose() => gate.Dispose();
 
-    private async Task<bool> Initialize(string userId)
+    public async Task<bool> Initialize(string userId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         await gate.WaitAsync();
@@ -99,6 +113,9 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
         var json = await fileClient.ReadAllTextAsync(IdentityPath);
         var stored = JsonSerializer.Deserialize(json, PgpJsonContext.Default.PgpIdentity)
             ?? throw new InvalidDataException("PGP identity is empty.");
+        if (string.IsNullOrWhiteSpace(stored.UserId) && string.IsNullOrWhiteSpace(stored.Mnemonic) &&
+            string.IsNullOrWhiteSpace(stored.PublicKey))
+            throw new FileNotFoundException("No data in identiy file.");
         if (string.IsNullOrWhiteSpace(stored.UserId) || string.IsNullOrWhiteSpace(stored.Mnemonic) ||
             string.IsNullOrWhiteSpace(stored.PublicKey))
             throw new InvalidDataException("PGP identity is incomplete.");
@@ -162,19 +179,6 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
             .FirstOrDefault() ?? throw new InvalidDataException("PGP public key not found.");
     }
 
-    private sealed class InitializeCommand(PgpService service) : BaseControlCommand
-    {
-        public override string Name => "init";
-
-        protected override async Task HandleStreamCommand(Stream input, Stream output)
-        {
-            using var reader = new StreamReader(input, leaveOpen: true);
-            var userId = (await reader.ReadToEndAsync()).Trim();
-            var created = await service.Initialize(userId);
-            using var writer = new StreamWriter(output, leaveOpen: true);
-            await writer.WriteAsync(created ? "PGP initialized." : "PGP already initialized.");
-        }
-    }
 }
 
 internal sealed record PgpIdentity(string UserId, string Mnemonic, string PublicKey);
