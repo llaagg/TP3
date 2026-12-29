@@ -1,0 +1,50 @@
+@inject TP3ClientWrapper TP3Client
+
+@{
+    var isMismatch = !string.IsNullOrWhiteSpace(Pending.SavedFingerprint);
+}
+
+<div class="alert @(isMismatch ? "alert-danger" : "alert-warning") mb-0" role="alert">
+    <h2 class="h6 alert-heading mb-2">
+        @(isMismatch ? "Server Fingerprint Changed" : "Verify Server Fingerprint")
+    </h2>
+
+    @if (isMismatch)
+    {
+        <p class="mb-2">
+            Server <strong>@Pending.Host:@Pending.Port</strong> presented a different PGP fingerprint than the previously saved one.
+        </p>
+        <div class="small fw-semibold mb-1">New fingerprint</div>
+        <pre class="bg-body p-2 rounded border mb-2 text-break user-select-all"><code>@Pending.Fingerprint</code></pre>
+        <div class="small fw-semibold mb-1">Previously saved fingerprint</div>
+        <pre class="bg-body p-2 rounded border mb-2 text-break user-select-all"><code>@Pending.SavedFingerprint</code></pre>
+        <p class="small text-body-secondary mb-3">
+            Only accept this change if you verified that the server key was legitimately replaced.
+        </p>
+    }
+    else
+    {
+        <p class="mb-2">
+            Server <strong>@Pending.Host:@Pending.Port</strong> presented an unknown PGP fingerprint:
+        </p>
+        <pre class="bg-body p-2 rounded border mb-2 text-break user-select-all"><code>@Pending.Fingerprint</code></pre>
+        <p class="small text-body-secondary mb-3">
+            Verify this fingerprint through a trusted channel before approving. Accepting saves it for future connections.
+        </p>
+    }
+
+    <div class="d-flex gap-2">
+        <button class="btn btn-sm @(isMismatch ? "btn-danger" : "btn-success")" @onclick="() => TP3Client.RespondToFingerprint(true)">
+            @(isMismatch ? "Replace Saved Fingerprint" : "Accept Fingerprint")
+        </button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => TP3Client.RespondToFingerprint(false)">
+            Reject
+        </button>
+    </div>
+</div>
+
+@code
+{
+    [Parameter, EditorRequired]
+    public FingerprintConfirmationRequest Pending { get; set; } = default!;
+}

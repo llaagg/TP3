@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace TP3.CLI;
+namespace TP3.Service.Pgp;
 
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal partial class KnownHostsJsonContext : JsonSerializerContext;
 
-internal sealed class KnownHosts(string directory)
+public sealed class KnownHosts(string directory)
 {
     private readonly string directory = Path.GetFullPath(directory);
 
@@ -32,6 +32,34 @@ internal sealed class KnownHosts(string directory)
             if (pins.TryGetValue(key, out var saved))
                 return Match(saved, fingerprint);
             pins.Add(key, fingerprint.ToUpperInvariant());
+            Save(pins);
+        }
+        return true;
+    }
+
+    public async Task<bool> ConfirmAsync(string host, string fingerprint,
+        Func<string?, CancellationToken, Task<bool>> prompt, CancellationToken cancellationToken)
+    {
+        var key = NormalizeHost(host);
+        ValidateFingerprint(fingerprint);
+        string? saved;
+        using (Lock())
+        {
+            var pins = Load();
+            if (pins.TryGetValue(key, out saved) &&
+                saved.Equals(fingerprint, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        if (!await prompt(saved, cancellationToken))
+            return false;
+        cancellationToken.ThrowIfCancellationRequested();
+        using (Lock())
+        {
+            var pins = Load();
+            pins[key] = fingerprint.ToUpperInvariant();
             Save(pins);
         }
         return true;

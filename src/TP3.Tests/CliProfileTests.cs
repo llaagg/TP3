@@ -7,6 +7,7 @@ using TP3.Agent.Logic.Protocol;
 using TP3.CLI;
 using TP3.Interfaces;
 using TP3.Messages;
+using TP3.Service.Pgp;
 using TP3.Service.TailScale;
 
 namespace TP3.Tests;

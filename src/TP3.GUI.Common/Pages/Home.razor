@@ -1,5 +1,6 @@
-﻿@page "/"
+@page "/"
 @using TP3.GUI.Common.Components
+@implements IDisposable
 
 @inject TP3ClientWrapper TP3Client
 
@@ -48,10 +49,18 @@
             }
         </div>
     }
+    else if (TP3Client.PendingFingerprint is { } pending)
+    {
+        <FingerprintConfirmationControl Pending="pending" />
+    }
     else
     {
         <div class="alert alert-secondary mb-0" role="status">
-            Not connected to the IPC server. Use the connection button above to retry.
+            <div>Not connected to the IPC server. Use the connection button above to retry.</div>
+            @if (!string.IsNullOrWhiteSpace(TP3Client.StatusMessage))
+            {
+                <div class="small text-body-secondary mt-1 text-break">@TP3Client.StatusMessage</div>
+            }
         </div>
     }
 </Framed>
@@ -88,9 +97,24 @@
         frames.RemoveAll(f => f.Id == id);
     }
 
+    protected override void OnInitialized()
+    {
+        TP3Client.StatusChanged += HandleStatusChanged;
+    }
+
     protected override async Task OnInitializedAsync()
     {
         await TP3Client.Connect();
+    }
+
+    private void HandleStatusChanged(object? sender, StatusChangedEventArgs e)
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        TP3Client.StatusChanged -= HandleStatusChanged;
     }
 
     private sealed class DynamicFrame

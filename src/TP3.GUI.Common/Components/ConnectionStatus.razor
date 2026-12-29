@@ -1,6 +1,9 @@
 @inject TP3ClientWrapper client
+@implements IDisposable
 
-<button @onclick="Reconnect" class="btn btn-sm btn-outline-info">
+<button @onclick="Reconnect"
+        disabled="@(client.Status is "Connecting" or "Confirming" or "Attaching")"
+        class="btn btn-sm btn-outline-info">
     <span class="fw-semibold">@client.Status</span>
     <span class="ms-1">· @(client.Connected ? "Reconnect" : "Connect")</span>
 </button>
@@ -13,10 +16,12 @@
     override protected void OnInitialized()
     {
         // start sign in process
-        client.StatusChanged += (sender, e) =>
-        {
-            InvokeAsync(StateHasChanged);
-        };
+        client.StatusChanged += HandleStatusChanged;
+    }
+
+    private void HandleStatusChanged(object? sender, StatusChangedEventArgs e)
+    {
+        InvokeAsync(StateHasChanged);
     }
 
     private async Task Reconnect()
@@ -27,5 +32,10 @@
         }
         await client.Connect();
         await OnConnectionChanged.InvokeAsync();
+    }
+
+    public void Dispose()
+    {
+        client.StatusChanged -= HandleStatusChanged;
     }
 }

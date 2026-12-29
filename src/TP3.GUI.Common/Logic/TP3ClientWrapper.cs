@@ -16,27 +16,106 @@ public class StatusChangedEventArgs
     }
 }
 
+public sealed record FingerprintConfirmationRequest(string Host, int Port, string Fingerprint, string? SavedFingerprint = null);
+
 public class TP3ClientWrapper
 {
     private readonly TP3.Protocol.Client.TP3Client ipcClient;
     private readonly ITP3Logger? logger;
     private readonly SemaphoreSlim connectionSemaphore = new(1, 1);
+    private readonly object fingerprintLock = new();
+    private readonly KnownHosts knownHosts;
+    private readonly string host;
+    private readonly int port;
+    private TaskCompletionSource<bool>? pendingFingerprintTcs;
     private string rootTag;
 
     public string Status { get; private set; } = "Idle";
+    public string? StatusMessage { get; private set; }
+    public FingerprintConfirmationRequest? PendingFingerprint { get; private set; }
 
     public TP3ClientWrapper(ITP3Logger? logger = null, string host = "127.0.0.1", int port = 5000)
     {
         this.logger = logger;
+        this.host = host;
+        this.port = port;
+
+        var identityDirectory = PgpClientAuthenticator.IdentityDirectoryFromEnvironment();
+        knownHosts = new KnownHosts(identityDirectory);
+        var authenticator = new PgpClientAuthenticator(identityDirectory, ConfirmServerFingerprintAsync);
 
         ipcClient = new TP3.Protocol.Client.TP3Client(port, logger, host: host,
-            authenticator: PgpClientAuthenticator.FromEnvironment());
+            authenticator: authenticator);
         
         // get hostname and user name
         var hostname = Environment.MachineName;
         var username = Environment.UserName;
 
         this.rootTag = "tp3-" + username + "@" + hostname;
+    }
+
+    public void RespondToFingerprint(bool approved)
+    {
+        TaskCompletionSource<bool>? tcs;
+        FingerprintConfirmationRequest? request;
+        lock (fingerprintLock)
+        {
+            tcs = pendingFingerprintTcs;
+            request = PendingFingerprint;
+            pendingFingerprintTcs = null;
+            PendingFingerprint = null;
+        }
+        if (tcs is null)
+            return;
+
+        UpdateStatus(approved ? "Connecting" : "Disconnected",
+            approved
+                ? $"Server fingerprint accepted for {request?.Host}:{request?.Port}."
+                : $"Server fingerprint rejected for {request?.Host}:{request?.Port}.");
+        tcs.TrySetResult(approved);
+    }
+
+    private Task<bool> ConfirmServerFingerprintAsync(string fingerprint, CancellationToken cancellationToken)
+    {
+        var pin = Environment.GetEnvironmentVariable("TP3_SERVER_FINGERPRINT");
+        if (!string.IsNullOrWhiteSpace(pin) && !fingerprint.Equals(pin, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Server fingerprint does not match TP3_SERVER_FINGERPRINT.");
+
+        return knownHosts.ConfirmAsync(host, fingerprint, (savedFingerprint, token) =>
+            string.IsNullOrWhiteSpace(pin)
+                ? PromptFingerprintAsync(fingerprint, savedFingerprint, token)
+                : Task.FromResult(true), cancellationToken);
+    }
+
+    private async Task<bool> PromptFingerprintAsync(string fingerprint, string? savedFingerprint, CancellationToken cancellationToken)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+        lock (fingerprintLock)
+        {
+            pendingFingerprintTcs = tcs;
+            PendingFingerprint = new FingerprintConfirmationRequest(host, port, fingerprint, savedFingerprint);
+        }
+
+        var message = savedFingerprint is null
+            ? $"Verify server fingerprint for {host}:{port}: {fingerprint}"
+            : $"Server fingerprint changed for {host}:{port}: {fingerprint} (saved: {savedFingerprint})";
+        UpdateStatus("Confirming", message);
+        try
+        {
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (fingerprintLock)
+            {
+                if (ReferenceEquals(pendingFingerprintTcs, tcs))
+                {
+                    pendingFingerprintTcs = null;
+                    PendingFingerprint = null;
+                }
+            }
+        }
     }
 
     public async Task Connect()
@@ -156,8 +235,9 @@ public class TP3ClientWrapper
     private void UpdateStatus(string state, string message)
     {
         logger?.LogInformation("Status changed: {State} - {Message}", state, message);
-        StatusChanged?.Invoke(this, new StatusChangedEventArgs($"{state}: {message}"));
         this.Status = state;
+        this.StatusMessage = message;
+        StatusChanged?.Invoke(this, new StatusChangedEventArgs($"{state}: {message}"));
     }
 
     public event StatusChangedEventHandler? StatusChanged;
@@ -354,6 +434,15 @@ public class TP3ClientWrapper
 
     public async Task Disconnect()
     {
+        TaskCompletionSource<bool>? tcs;
+        lock (fingerprintLock)
+        {
+            tcs = pendingFingerprintTcs;
+            pendingFingerprintTcs = null;
+            PendingFingerprint = null;
+        }
+        tcs?.TrySetCanceled();
+
         await connectionSemaphore.WaitAsync();
         try
         {
