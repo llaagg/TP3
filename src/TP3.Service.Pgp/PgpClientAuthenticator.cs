@@ -38,7 +38,7 @@ public sealed class PgpClientAuthenticator : IClientAuthenticator
 
     public async Task<IAuthenticatedChannel> AuthenticateAsync(Stream stream, CancellationToken cancellationToken = default)
     {
-        var identity = new PgpService(identityDirectory);
+        var identity = new PgpService(new DirectoryTp3FileClient(identityDirectory));
         var success = false;
         try
         {
@@ -78,6 +78,36 @@ public sealed class PgpClientAuthenticator : IClientAuthenticator
                 throw new InvalidOperationException("Set TP3_SERVER_FINGERPRINT to the verified server public-key fingerprint.");
             return new PgpClientAuthenticator(IdentityDirectoryFromEnvironment(), fingerprint)
                 .AuthenticateAsync(stream, cancellationToken);
+        }
+    }
+
+    private sealed class DirectoryTp3FileClient(string rootDirectory) : ITp3FileClient
+    {
+        private readonly string root = Path.GetFullPath(rootDirectory);
+
+        public async Task<byte[]> ReadAllBytesAsync(string path) =>
+            await File.ReadAllBytesAsync(ResolvePath(path)).ConfigureAwait(false);
+
+        public async Task WriteBytesAsync(string path, byte[] data)
+        {
+            var fullPath = ResolvePath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            await File.WriteAllBytesAsync(fullPath, data).ConfigureAwait(false);
+        }
+
+        public Task<byte[]> ExecuteAsync(string path, byte[] input) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<Tp3DirectoryEntry>> ListDirectoryAsync(string path) =>
+            throw new NotSupportedException();
+
+        private string ResolvePath(string path)
+        {
+            if (path.StartsWith("/config/", StringComparison.Ordinal))
+                path = path["/config/".Length..];
+            else
+                path = path.TrimStart('/');
+            return Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
         }
     }
 }

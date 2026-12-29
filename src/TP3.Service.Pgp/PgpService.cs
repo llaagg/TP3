@@ -12,15 +12,14 @@ namespace TP3.Service.Pgp;
 
 public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IIdentityHandler
 {
-    private readonly string directory;
-    private readonly string identityPath;
+    private const string DirectoryPath = "/config/pgp";
+    private const string IdentityPath = "/config/pgp/identity.json";
     private readonly SemaphoreSlim gate = new(1, 1);
+    private ITp3FileClient? files;
     private PgpKeyMaterial? identity;
 
-    public PgpService(string configDirectory) : base("pgp")
+    public PgpService() : base("pgp")
     {
-        directory = Path.Combine(Path.GetFullPath(configDirectory), "pgp");
-        identityPath = Path.Combine(directory, "identity.json");
         this.Meta(MetaField.Description, "Local PGP identity and detached signatures.");
         var state = new BaseDirectoryNode("state");
         state.AddChild(new StreamNode(() => identity is null ? "uninitialized" : "initialized", "status"));
@@ -34,8 +33,11 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
         AddChild(control);
     }
 
+    internal PgpService(ITp3FileClient files) : this() => this.files = files ?? throw new ArgumentNullException(nameof(files));
+
     public async Task Init(IAgent me)
     {
+        files = me.Files;
         await EnsureInitializedAsync();
     }
 
@@ -69,48 +71,22 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
         {
             if (identity is not null)
                 return false;
-            if (File.Exists(identityPath))
+            var fileClient = files ?? throw new InvalidOperationException("PGP service is not initialized with an agent.");
+            try
             {
-                identity = await ReadIdentity();
+                identity = await ReadIdentity(fileClient);
                 return false;
+            }
+            catch (FileNotFoundException)
+            {
             }
 
             var generated = PgpCrypt.GenerateKeyPair(userId);
             var stored = new PgpIdentity(userId, generated.mnemonic, generated.publicKey);
-            Directory.CreateDirectory(directory);
-            var temporary = Path.Combine(directory, $".identity-{Guid.NewGuid():N}.tmp");
-            try
-            {
-                var options = new FileStreamOptions
-                {
-                    Mode = FileMode.CreateNew,
-                    Access = FileAccess.Write,
-                    Share = FileShare.None,
-                    Options = FileOptions.Asynchronous
-                };
-                if (!OperatingSystem.IsWindows())
-                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                await using (var file = new FileStream(temporary, options))
-                {
-                    await JsonSerializer.SerializeAsync(file, stored, PgpJsonContext.Default.PgpIdentity);
-                    await file.FlushAsync();
-                }
-                try
-                {
-                    File.Move(temporary, identityPath);
-                    identity = new PgpKeyMaterial(generated.publicKey, generated.privateKey);
-                    return true;
-                }
-                catch (IOException) when (File.Exists(identityPath))
-                {
-                    identity = await ReadIdentity();
-                    return false;
-                }
-            }
-            finally
-            {
-                File.Delete(temporary);
-            }
+            var json = JsonSerializer.Serialize(stored, PgpJsonContext.Default.PgpIdentity);
+            await fileClient.WriteTextAsync(IdentityPath, json);
+            identity = new PgpKeyMaterial(generated.publicKey, generated.privateKey);
+            return true;
         }
         finally
         {
@@ -118,10 +94,10 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
         }
     }
 
-    private async Task<PgpKeyMaterial> ReadIdentity()
+    private async Task<PgpKeyMaterial> ReadIdentity(ITp3FileClient fileClient)
     {
-        await using var file = File.OpenRead(identityPath);
-        var stored = await JsonSerializer.DeserializeAsync(file, PgpJsonContext.Default.PgpIdentity)
+        var json = await fileClient.ReadAllTextAsync(IdentityPath);
+        var stored = JsonSerializer.Deserialize(json, PgpJsonContext.Default.PgpIdentity)
             ?? throw new InvalidDataException("PGP identity is empty.");
         if (string.IsNullOrWhiteSpace(stored.UserId) || string.IsNullOrWhiteSpace(stored.Mnemonic) ||
             string.IsNullOrWhiteSpace(stored.PublicKey))

@@ -6,23 +6,36 @@ using TP3.Service.FileSystem;
 
 public static class Boot
 {
-    public static string Run(
+    public static string CreateInitFileIfMissing(
         string? initFile = null, 
         ITP3Logger? logger = null)
     {
         var path = Path.GetFullPath(initFile ?? Path.Combine(AppContext.BaseDirectory, "init"));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+        // create mising init file if it does not exist
         if (!File.Exists(path))
         {
-            var binding = $"bind {TP3PathArguments.Escape(FileSystemService.ToServicePath(path))} /config/init";
+            // binding for config folder
+            
+            var configDir = Path.Combine(AppContext.BaseDirectory, "config");
+            Directory.CreateDirectory(configDir);
+            var configDirBinding = $"bind {TP3PathArguments.Escape(FileSystemService.ToServicePath(configDir))} /config";
 
             CreateIfMissing(path, string.Join(Environment.NewLine,
-                "#####",
-                "# TP3",
-                "#####",
-                "# Selected by server boot.",
-                "# Executed by /services/init-service/control/init.",
-                binding,
+                "# TP3 init file",
+                "#",
+                "# This is started by init service, in the order as in boot.tp3.",
+                "#",
+                "# Before this service i think you should have filesystem service initialized.",
+                "#",
+                "# All services where created in memory, init function wasn't called on them yet.",
+                "# It is expected that you will mount /config tree node for all service to be able to access",
+                "# theirs configuration.",
+                "# Add your bindings below.",
+                "",
+                "# Most important binding with configs",
+                configDirBinding,
                 ""), logger);
         }
         return path;
@@ -42,34 +55,12 @@ public static class Boot
         logger?.LogInformation("Created init file: {InitFile}", path);
     }
 
-     public static BootServices Load(string path, IReadOnlyList<(string Name, bool Enabled)> available)
+    public static BootServices ExecBootTp3File(string path, List<IServiceDescriptor>  available)
     {
         path = System.IO.Path.GetFullPath(path);
-        if (string.Equals(System.IO.Path.GetFileName(path), "init",
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            throw new ArgumentException("The boot file cannot be named init.", nameof(path));
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-        var known = new HashSet<string>(available.Select(service => service.Name), StringComparer.OrdinalIgnoreCase);
-        if (known.Count != available.Count)
-            throw new ArgumentException("Service names must be unique.", nameof(available));
-
-        FileStream? newFile;
-        try
-        {
-            newFile = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-        }
-        catch (IOException) when (File.Exists(path))
-        {
-            newFile = null;
-        }
-        if (newFile is not null)
-        {
-            using var file = newFile;
-            using var writer = new StreamWriter(file, new UTF8Encoding(false, true));
-            writer.WriteLine("# TP3 services. Comment out a service to disable it; restart to apply changes.");
-            foreach (var (name, enabledByDefault) in available)
-                writer.WriteLine($"{(enabledByDefault ? "" : "# ")}service {name}");
-        }
+        if (!File.Exists(path))
+            CreateBootTp3File(path, available);
 
         var enabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lines = File.ReadAllLines(path, new UTF8Encoding(false, true));
@@ -79,7 +70,7 @@ public static class Boot
             if (line.Length == 0 || line.StartsWith('#'))
                 continue;
             var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length != 2 || !parts[0].Equals("service", StringComparison.OrdinalIgnoreCase) || !known.Contains(parts[1]))
+            if (parts.Length != 2 || !parts[0].Equals("service", StringComparison.OrdinalIgnoreCase) || !available.Any(s => s.ServiceName == parts[1]))
                 throw new InvalidDataException($"Invalid boot configuration line {i + 1}: {line}");
             if (!enabled.Add(parts[1]))
                 throw new InvalidDataException($"Duplicate service on boot configuration line {i + 1}: {parts[1]}");
@@ -88,24 +79,52 @@ public static class Boot
         return new BootServices(path, enabled);
     }
 
+    private static void CreateBootTp3File(string path, List<IServiceDescriptor> available)
+    {
+        FileStream? newFile;
+        try
+        {
+            newFile = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            newFile = null;
+        }
+
+        if (newFile is not null)
+        {
+            using var file = newFile;
+            using var writer = new StreamWriter(file, new UTF8Encoding(false, true));
+            writer.WriteLine("# TP3 services. Comment out a service to disable it; restart to apply changes.");
+            foreach (var service in available)
+                writer.WriteLine($"{(service.DefaultEnabled ? "" : "# ")}service {service.ServiceName}");
+        }
+    }
+
     public static (Tp3ServiceProvider, BootServices Boot) ServiceInitizalization(string bootFile,
         ITP3Logger logger, List<IServiceDescriptor> listOfServiceFactories)
     {   
-        
 
-        var availbleServiceName = 
-            listOfServiceFactories.Select(f => (Name: f.ServiceName, Enabled:f.DefaultEnabled)).ToList();
+        var bootResult = Boot.ExecBootTp3File(bootFile, listOfServiceFactories);
 
-        var bootResult = Boot.Load(bootFile, availbleServiceName);
 
-        Boot.Run(bootResult.InitFile, logger);
+        var services = new Tp3ServiceProvider();
+        foreach (var service in listOfServiceFactories)
+        {
+            if (bootResult.IsEnabled(service.ServiceName))
+            {
+                try
+                {
+                    services.Add(service.Create());
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError($"Failed to initialize service {service.ServiceName}: {ex.Message}");
+                }
+            }
+        }
 
-        var enabledServices = listOfServiceFactories
-            .Where(f => bootResult.IsEnabled(f.ServiceName))
-            .Select(f => f.Create())
-            .ToArray();
-
-        var services = new Tp3ServiceProvider(enabledServices);
+        Boot.CreateInitFileIfMissing(bootResult.InitFile, logger);
 
         return (services, bootResult);
     }

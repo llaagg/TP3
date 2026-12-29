@@ -56,17 +56,22 @@ public static partial class ServerCommandLine
     {
         var listOfServiceFactories = new List<IServiceDescriptor>
         {
-            new ServiceDescriptor<InitService>(true,
-                () => new InitService(Path.Combine(Path.GetDirectoryName(bootFile)!, "init"), false),
-                "init-service"),
-            new ServiceDescriptor<FileSystemService>(true, () => new FileSystemService(Path.GetDirectoryName(bootFile)!),
+            // bind - command
+            new ServiceDescriptor<NameSpacesService>(true, () => new NameSpacesService(),
+                "name-spaces"),
+            // filesystem service
+            new ServiceDescriptor<FileSystemService>(true, () => new FileSystemService(),
                 "filesystem"),
-            new ServiceDescriptor<PgpService>(true, () => new PgpService(Path.GetDirectoryName(bootFile)!),
+            // load init file
+            new ServiceDescriptor<InitService>(true,
+                () => new InitService(Path.Combine(Path.GetDirectoryName(bootFile)!, "init")),
+                "init-service"),
+
+            
+            new ServiceDescriptor<PgpService>(true, () => new PgpService(),
                 "pgp"),
             new ServiceDescriptor<IncomingService>(true, () => new IncomingService(),
                 "incoming"),
-            new ServiceDescriptor<NameSpacesService>(true, () => new NameSpacesService(),
-                "name-spaces"),
             new ServiceDescriptor<TailScaleService>(true, () => new TailScaleService(logger: logger),
                 "tailscale"),
 
@@ -92,16 +97,9 @@ public static partial class ServerCommandLine
                     new FileSystemServiceConfiguration(boot.ConfigDirectory)
         );
 
-        logger.LogInformation("Initializing agent host...");
-        boot.Bind(ah);
-        await ah.Init();
 
-        var initService = services.Services.FirstOrDefault(s => s is InitService) as InitService;
-        if (initService is not null)
-        {
-            logger.LogInformation("Running init...");
-            await initService.RunInit(Console.Out);
-        }
+        logger.LogInformation("Initializing agent host...");
+        await ah.Init();
 
         using PosixSignalRegistration? sigterm =
             await Boot.MainLoop(logger, ah);

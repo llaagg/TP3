@@ -11,11 +11,11 @@ namespace TP3.Service.FileSystem;
 /// </summary>
 public class FileSystemService : BaseDirectoryNode, IService
 {
-    public FileSystemService(string? configDirectory = null)
+    public FileSystemService()
         : base("filesystem")
     {
         this.State = 
-            new StateNode("state", configDirectory)
+            new StateNode("state")
                 .Meta(MetaField.Description, 
 @"This node provides access to the filesystem of the host machine. 
 
@@ -33,9 +33,9 @@ It allows you to navigate through directories and access files. Uses access to f
 
     public INode State { get; private set; } = null!;
 
-#warning TODO: We need: Create, Delete
     public INode Control { get; private set; } = null!;
 
+    // Converts a filesystem path to the corresponding service path within the filesystem service.
     public static string ToServicePath(string path)
     {
         var fullPath = Path.GetFullPath(path);

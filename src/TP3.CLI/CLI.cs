@@ -61,7 +61,7 @@ public static partial class CLI
         var command = new Command("identity", "Show the local PGP identity fingerprint");
         command.SetHandler(async () =>
         {
-            using var identity = new PgpService(PgpClientAuthenticator.IdentityDirectoryFromEnvironment());
+            using var identity = new PgpService();
             await identity.EnsureInitializedAsync();
             Console.WriteLine(PeerApprovalRegistry.GetFingerprint(identity.PublicKey));
         });

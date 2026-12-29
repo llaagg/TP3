@@ -2,9 +2,9 @@ public sealed class Tp3ServiceProvider
 {
     private readonly List<IService> services;
 
-    public Tp3ServiceProvider(IEnumerable<IService> services)
+    public Tp3ServiceProvider(IEnumerable<IService> services = null!)
     {
-        this.services = new List<IService>(services);
+        this.services = new List<IService>(services ?? Enumerable.Empty<IService>());
         Services = this.services.AsReadOnly();
     }
 
