@@ -104,14 +104,6 @@
       "preLaunchTask": "run GUI maui",
       "processId": "${command:pickProcess}",
       "cwd": "${workspaceFolder}/src/TP3.GUI.Maui"
-    },
-    {
-      "name": "GUI MAUI Android",
-      "type": "coreclr",
-      "request": "attach",
-      "preLaunchTask": "run GUI maui android",
-      "processId": "${command:pickProcess}",
-      "cwd": "${workspaceFolder}/src/TP3.GUI.Maui"
     }
   ],
   "compounds": [

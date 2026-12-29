@@ -62,6 +62,8 @@ public class ServerManager : IServerManager
             var (services, boot) = Boot.ServiceInitizalization(bootFile, logger, listOfServiceFactories);
             logger.LogInformation("Server services initialized.");
 
+            await TP3.GUI.Maui.MauiProgram.EnsureLocalClientPeerApprovedAsync(boot.ConfigDirectory);
+
             using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
                         services.Services.ToArray(),
                         new FileSystemServiceConfiguration(boot.ConfigDirectory)

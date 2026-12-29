@@ -48,7 +48,6 @@ public static class MauiProgram
 
 		var app = builder.Build();
 
-		EnsureLocalClientPeerApproved(configDirectory);
 		var serverManager = app.Services.GetRequiredService<IServerManager>();
 		serverManager.StartServer();
 
@@ -109,19 +108,18 @@ public static class MauiProgram
 		return listOfServiceFactories;
 	}
 
-	private static void EnsureLocalClientPeerApproved(string configDirectory)
+	internal static async Task EnsureLocalClientPeerApprovedAsync(string configDirectory)
 	{
-		var fingerprint = TP3.Service.Pgp.PgpClientAuthenticator
+		var fingerprint = await TP3.Service.Pgp.PgpClientAuthenticator
 			.EnsureClientFingerprintAsync()
-			.GetAwaiter()
-			.GetResult();
+			.ConfigureAwait(false);
 		var peersDirectory = Path.Combine(configDirectory, "incoming", "peers");
 		Directory.CreateDirectory(peersDirectory);
 		foreach (var file in Directory.EnumerateFiles(peersDirectory))
 		{
 			try
 			{
-				var content = File.ReadAllText(file);
+				var content = await File.ReadAllTextAsync(file).ConfigureAwait(false);
 				if (TP3.Service.Pgp.PeerApprovalRegistry.Parse(content).Find(fingerprint) is not null)
 					return;
 			}
@@ -133,6 +131,6 @@ public static class MauiProgram
 
 		var localPeerPath = Path.Combine(peersDirectory, "local");
 		if (!File.Exists(localPeerPath))
-			File.WriteAllText(localPeerPath, $"{fingerprint} ro\n");
+			await File.WriteAllTextAsync(localPeerPath, $"{fingerprint} ro\n").ConfigureAwait(false);
 	}
 }

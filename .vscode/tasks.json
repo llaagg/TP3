@@ -97,7 +97,7 @@
       "command": "bash",
       "args": [
         "-c",
-        "SDK=\"${ANDROID_HOME:-$HOME/.local/share/TP3/android-sdk}\"; JDK=\"${JAVA_HOME:-$HOME/.local/share/TP3/jdk}\"; ADB=\"$SDK/platform-tools/adb\"; EMU=\"$SDK/emulator/emulator\"; AVD=\"${ANDROID_AVD:-TP3_API_36}\"; if ! \"$ADB\" get-state >/dev/null 2>&1; then nohup \"$EMU\" -avd \"$AVD\" >/dev/null 2>&1 & \"$ADB\" wait-for-device; until \"$ADB\" shell getprop sys.boot_completed 2>/dev/null | grep -qx 1; do sleep 2; done; fi; dotnet build \"${workspaceFolder}/src/TP3.GUI.Maui/TP3.GUI.Maui.csproj\" -t:Run -f net10.0-android -p:MauiAndroidOnly=true -p:AndroidSdkDirectory=\"$SDK\" -p:JavaSdkDirectory=\"$JDK\""
+        "SDK=\"${ANDROID_HOME:-$HOME/.local/share/TP3/android-sdk}\"; JDK=\"${JAVA_HOME:-$HOME/.local/share/TP3/jdk}\"; ADB=\"$SDK/platform-tools/adb\"; EMU=\"$SDK/emulator/emulator\"; AVD=\"${ANDROID_AVD:-TP3_API_36}\"; if ! \"$ADB\" get-state >/dev/null 2>&1; then setsid -f \"$EMU\" -avd \"$AVD\" </dev/null >/dev/null 2>&1; \"$ADB\" wait-for-device; until \"$ADB\" shell getprop sys.boot_completed 2>/dev/null | grep -qx 1; do sleep 2; done; fi; dotnet build \"${workspaceFolder}/src/TP3.GUI.Maui/TP3.GUI.Maui.csproj\" -t:Run -f net10.0-android -p:MauiAndroidOnly=true -p:EmbedAssembliesIntoApk=true -p:AndroidSdkDirectory=\"$SDK\" -p:JavaSdkDirectory=\"$JDK\""
       ],
       "problemMatcher": "$msCompile"
     },

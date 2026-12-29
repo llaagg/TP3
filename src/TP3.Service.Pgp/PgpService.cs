@@ -91,7 +91,7 @@ public sealed class PgpService : BaseDirectoryNode, IService, ICryptography, IId
                 identity = await ReadIdentity(fileClient);
                 return false;
             }
-            catch (FileNotFoundException)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
             }
 
