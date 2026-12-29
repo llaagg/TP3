@@ -2,24 +2,30 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using System.Runtime.Versioning;
 using TP3.Agent.Logic.Agent;
+using TP3.Service.FileSystem;
 
 [UnsupportedOSPlatform("browser")]
 public class ServerManager : IServerManager
 {
     private readonly ITP3Logger logger;
-    private readonly Tp3ServiceProvider services;
-    private readonly BootServices boot;
+    private readonly string bootFile;
+    private readonly List<IServiceDescriptor> serviceFactories;
 
-    public ServerManager(ITP3Logger logger, Tp3ServiceProvider services, BootServices boot)
+    public ServerManager(ITP3Logger logger, string bootFile, List<IServiceDescriptor> serviceFactories)
     {
         this.logger = logger;
-        this.services = services;
-        this.boot = boot;
+        this.bootFile = bootFile;
+        this.serviceFactories = serviceFactories;
     }
 
-    public async Task StartServer()
+    public Task StartServer()
     {
-        await StartServerTask(this.services.Services.ToArray());
+        var thread = new Thread(async () =>
+        {
+            await StartServerThread(logger, bootFile, serviceFactories);
+        });
+        thread.Start();
+        return Task.CompletedTask;
     }
 
     public async Task StartServerCmd()
@@ -47,41 +53,31 @@ public class ServerManager : IServerManager
     }
 
     
-	public async Task StartServerTask(IService[]? services)
-	{
-        Thread thread = new Thread(async () =>
-        {
-            await StartServerThread(logger, services, boot);
-        });
-        thread.Start();
-	}
-
-    public static async Task StartServerThread(ITP3Logger? logger = null, IService[]? services = null, BootServices? boot = null)
+    public static async Task StartServerThread(ITP3Logger logger, string bootFile, List<IServiceDescriptor> listOfServiceFactories)
     {
         try
         {
-            var config = boot is null ? null : new TP3.Service.FileSystem.FileSystemServiceConfiguration(boot.ConfigDirectory);
-            var ah = new Agent(logger, services, config);
+            logger.LogInformation("Starting server.");
 
-            logger?.LogInformation("Initializing agent host...");
-            boot?.Bind(ah);
+            var (services, boot) = Boot.ServiceInitizalization(bootFile, logger, listOfServiceFactories);
+            logger.LogInformation("Server services initialized.");
+
+            using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
+                        services.Services.ToArray(),
+                        new FileSystemServiceConfiguration(boot.ConfigDirectory)
+            );
+
+            logger.LogInformation("Initializing agent host...");
             await ah.Init();
 
-            var init = services?.OfType<InitService>().SingleOrDefault();
-            if (init is not null)
-            {
-                using var output = new StringWriter();
-                await init.RunInit(output);
-                if (output.GetStringBuilder().Length > 0)
-                    logger?.LogInformation("Init output: {Output}", output.ToString());
-            }
-
-            logger?.LogInformation("Starting agent host...");
+            //instead of: await Boot.MainLoop(logger, ah);
+            // we go directly... no posix on mobile
             await ah.Start();
+            await Task.Delay(Timeout.Infinite);
         }
         catch (Exception ex)
         {
-            logger?.LogError("Error starting server: " + ex.Message);
+            logger.LogError(ex, "Error starting server: " + ex.Message);
         }
     }
 

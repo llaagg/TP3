@@ -1,4 +1,15 @@
-﻿
+using TP3.Service.FileSystem;
+using TP3.Service.LLM;
+using TP3.Service.Remote;
+using TP3.Service.Pgp;
+using TP3.Service.Incoming;
+using TP3.Service.WebDav;
+using TP3.Service.Attached;
+using TP3.Service.IPC;
+using TP3.Logic.Templates;
+using TP3.Service.DataBase;
+using TP3.Service.PS;
+using TP3.Service.Mobile;
 
 namespace TP3.GUI.Maui;
 
@@ -6,28 +17,8 @@ public static class MauiProgram
 {
 	public static MauiApp CreateMauiApp()
 	{
-
-		var bootFilePath = Path.Combine(FileSystem.AppDataDirectory, "config", "boot.tp3");
-		var available = new List<(string Name, bool Enabled)>
-		{
-			("filesystem", true), 
-			("database", true), 
-			("llm", true), 
-			("remotes", false),
-			("attached", false), 
-			("webdav", false), 
-			("ipc", false), 
-			("personal-system", true),
-			("init-service", true), 
-			("pgp", true), 
-			("incoming", true), 
-			("name-spaces", true)
-		};
-#if ANDROID
-		available.Add(("mobile", true));
-#endif
-		var boot = BootServices.Load(bootFilePath, available);
-		Boot.Run(boot.InitFile, bindSelf: false);
+		var bootFile = Path.Combine(FileSystem.AppDataDirectory, "config", "boot.tp3");
+		var configDirectory = Path.GetDirectoryName(bootFile)!;
 
 		var builder = MauiApp.CreateBuilder();
 		builder
@@ -43,34 +34,12 @@ public static class MauiProgram
 		builder.Services.AddMauiBlazorWebView();
 
 		builder.Services.RegisterTP3();
-		builder.Services.AddSingleton(boot);
-		builder.Services.AddSingleton<Tp3ServiceProvider>();
-        builder.Services.AddSingleton<IServerManager, ServerManager>();
-	
-
-		if (boot.IsEnabled("name-spaces")) builder.Services.AddSingleton<IService, TP3.Logic.Templates.NameSpacesService>();
-		if (boot.IsEnabled("filesystem")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.FileSystem.FileSystemService(boot.ConfigDirectory));
-		if (boot.IsEnabled("pgp")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.Pgp.PgpService(boot.ConfigDirectory));
-		if (boot.IsEnabled("incoming")) builder.Services.AddSingleton<IService, TP3.Service.Incoming.IncomingService>();
-		if (boot.IsEnabled("database")) builder.Services.AddSingleton<IService>(_ => new TP3.Service.DataBase.DataBaseService(
-			Path.Combine(FileSystem.AppDataDirectory, "databases")));
-		if (boot.IsEnabled("llm")) builder.Services.AddSingleton<IService, TP3.Service.LLM.LLMService>();
-		if (boot.IsEnabled("remotes")) builder.Services.AddSingleton<IService, TP3.Service.Remote.RemotesService>();
-		if (boot.IsEnabled("attached") || boot.IsEnabled("ipc"))
-			throw new InvalidOperationException("The attached and IPC listeners are disabled. Disable them in boot.tp3.");
-		if (boot.IsEnabled("webdav")) builder.Services.AddSingleton<IService>(provider => new TP3.Service.WebDav.WebDavService(
-			logger: provider.GetRequiredService<ITP3Logger>()));
-		if (boot.IsEnabled("personal-system")) builder.Services.AddSingleton<IService, TP3.Service.PS.PersonalSystem>();
-#if ANDROID
-		if (boot.IsEnabled("mobile")) 
-			builder.Services.AddSingleton<IService>(
-				_ => new TP3.Service.Mobile.MobileService(
-				AndroidSmsSender.Send, AndroidSmsSender.SendOnSim, 
-				AndroidSmsSender.GetSimCards, 
-				AndroidSmsSender.AuthorizeSimCards,
-				AndroidSmsSender.GetPermissions));
-#endif
-		if (boot.IsEnabled("init-service")) builder.Services.AddSingleton<IService>(_ => new InitService(boot.InitFile, !boot.IsEnabled("filesystem")));
+		builder.Services.AddSingleton<ILocalConfigService>(new LocalConfigService(configDirectory));
+		builder.Services.AddSingleton<IServerManager>(sp =>
+		{
+			var logger = sp.GetRequiredService<ITP3Logger>();
+			return new ServerManager(logger, bootFile, CreateServiceFactories(bootFile, logger));
+		});
 
 #if DEBUG
 		builder.Services.AddBlazorWebViewDeveloperTools();
@@ -78,10 +47,92 @@ public static class MauiProgram
 #endif
 
 		var app = builder.Build();
-		
+
+		EnsureLocalClientPeerApproved(configDirectory);
 		var serverManager = app.Services.GetRequiredService<IServerManager>();
 		serverManager.StartServer();
 
 		return app;
+	}
+
+	private static List<IServiceDescriptor> CreateServiceFactories(string bootFile, ITP3Logger logger)
+	{
+		var listOfServiceFactories = new List<IServiceDescriptor>
+		{
+			// bind - command
+			new ServiceDescriptor<NameSpacesService>(true, () => new NameSpacesService(),
+				"name-spaces"),
+			// filesystem service
+			new ServiceDescriptor<FileSystemService>(true, () => new FileSystemService(),
+				"filesystem"),
+			// load init file
+			new ServiceDescriptor<InitService>(true,
+				() => new InitService(Path.Combine(Path.GetDirectoryName(bootFile)!, "init")),
+				"init-service"),
+
+			new ServiceDescriptor<PgpService>(true, () => new PgpService(),
+				"pgp"),
+			new ServiceDescriptor<IncomingService>(true, () => new IncomingService(),
+				"incoming"),
+
+			// not on mobile
+			// new ServiceDescriptor<TailScaleService>(true, () => new TailScaleService(logger: logger),
+			//     "tailscale"),
+
+			new ServiceDescriptor<DataBaseService>(true, () => new DataBaseService(
+				Path.Combine(FileSystem.AppDataDirectory, "databases")),
+				"database"),
+			new ServiceDescriptor<RemotesService>(true, () => new RemotesService(logger),
+				"remotes"),
+			new ServiceDescriptor<PersonalSystem>(true, () => new PersonalSystem(),
+				"personal-system"),
+			new ServiceDescriptor<LLMService>(true, () => new LLMService(),
+				"llm"),
+
+			new ServiceDescriptor<WebDavService>(false, () => new WebDavService(logger: logger),
+				"webdav"),
+			new ServiceDescriptor<AttachedService>(false, () => new AttachedService(logger: logger),
+				"attached"),
+			new ServiceDescriptor<IpcService>(false, () => new IpcService(logger: logger),
+				"ipc")
+		};
+
+#if ANDROID
+		listOfServiceFactories.Add(new ServiceDescriptor<MobileService>(true, () => new MobileService(
+				AndroidSmsSender.Send, AndroidSmsSender.SendOnSim,
+				AndroidSmsSender.GetSimCards,
+				AndroidSmsSender.AuthorizeSimCards,
+				AndroidSmsSender.GetPermissions),
+				"mobile"));
+#endif
+
+		return listOfServiceFactories;
+	}
+
+	private static void EnsureLocalClientPeerApproved(string configDirectory)
+	{
+		var fingerprint = TP3.Service.Pgp.PgpClientAuthenticator
+			.EnsureClientFingerprintAsync()
+			.GetAwaiter()
+			.GetResult();
+		var peersDirectory = Path.Combine(configDirectory, "incoming", "peers");
+		Directory.CreateDirectory(peersDirectory);
+		foreach (var file in Directory.EnumerateFiles(peersDirectory))
+		{
+			try
+			{
+				var content = File.ReadAllText(file);
+				if (TP3.Service.Pgp.PeerApprovalRegistry.Parse(content).Find(fingerprint) is not null)
+					return;
+			}
+			catch
+			{
+				// Ignore unrelated or malformed peer files; another entry may still match or local will be added.
+			}
+		}
+
+		var localPeerPath = Path.Combine(peersDirectory, "local");
+		if (!File.Exists(localPeerPath))
+			File.WriteAllText(localPeerPath, $"{fingerprint} ro\n");
 	}
 }
