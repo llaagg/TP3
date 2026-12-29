@@ -1,18 +1,32 @@
 @page "/"
+@using Microsoft.Extensions.DependencyInjection
 @using TP3.GUI.Common.Components
 @implements IDisposable
 
 @inject TP3ClientWrapper TP3Client
+@inject IServiceProvider Services
 
 <header class="d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div>
         <h1 class="h4 mb-0">TP3</h1>
         <div class="small text-body-secondary">Browse files and run commands</div>
     </div>
-    <ConnectionStatus OnConnectionChanged="StateHasChanged" />
+    <div class="d-flex align-items-center gap-2">
+        @if (localConfig is not null)
+        {
+            <button class="btn btn-sm btn-outline-secondary" @onclick="ToggleConfig">
+                @(showConfig ? "Hide Config" : "Config")
+            </button>
+        }
+        <ConnectionStatus OnConnectionChanged="StateHasChanged" />
+    </div>
 </header>
 
 <Framed>
+    @if (showConfig && localConfig is not null)
+    {
+        <ConfigEditorControl />
+    }
     @if(TP3Client.Status == "Attached")
     {
         <div class="row g-3">
@@ -68,6 +82,8 @@
 @code
 {
     private readonly List<DynamicFrame> frames = new();
+    private ILocalConfigService? localConfig;
+    private bool showConfig;
 
     private string Tag=String.Empty;
 
@@ -99,7 +115,13 @@
 
     protected override void OnInitialized()
     {
+        localConfig = Services.GetService<ILocalConfigService>();
         TP3Client.StatusChanged += HandleStatusChanged;
+    }
+
+    private void ToggleConfig()
+    {
+        showConfig = !showConfig;
     }
 
     protected override async Task OnInitializedAsync()

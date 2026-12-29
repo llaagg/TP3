@@ -34,6 +34,16 @@ public sealed class PgpClientAuthenticator : IClientAuthenticator
         return directory;
     }
 
+    public static async Task<string> EnsureClientFingerprintAsync(string? identityDirectory = null)
+    {
+        var directory = string.IsNullOrWhiteSpace(identityDirectory)
+            ? IdentityDirectoryFromEnvironment()
+            : identityDirectory;
+        using var identity = new PgpService(new DirectoryTp3FileClient(directory));
+        await identity.EnsureInitializedAsync().ConfigureAwait(false);
+        return PeerApprovalRegistry.GetFingerprint(identity.PublicKey);
+    }
+
     public static IClientAuthenticator FromEnvironment() => new EnvironmentAuthenticator();
 
     public async Task<IAuthenticatedChannel> AuthenticateAsync(Stream stream, CancellationToken cancellationToken = default)

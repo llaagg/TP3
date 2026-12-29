@@ -1,0 +1,368 @@
+@using TP3.Service.Pgp
+@inject ILocalConfigService ConfigService
+
+<section class="card rounded-1 mb-3">
+    <div class="card-header d-flex align-items-center justify-content-between gap-2">
+        <span class="fw-semibold">Server Configuration</span>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshAsync" disabled="@busy">Refresh</button>
+    </div>
+    <div class="card-body">
+        <div class="small text-body-secondary mb-3 text-break">
+            Directory: <code>@ConfigService.ConfigDirectory</code>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(statusMessage))
+        {
+            <div class="alert @(isError ? "alert-danger" : "alert-info") py-2 mb-3" role="status">
+                @statusMessage
+            </div>
+        }
+
+        <div class="mb-4">
+            <h2 class="h6 mb-2">Pending Incoming Client Requests</h2>
+            @if (pendingRequests.Count == 0)
+            {
+                <div class="small text-body-secondary">No pending requests in <code>incoming/requests</code>.</div>
+            }
+            else
+            {
+                <div class="list-group">
+                    @foreach (var request in pendingRequests)
+                    {
+                        <div class="list-group-item">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                                <strong>@request.Name</strong>
+                                <div class="d-flex align-items-center gap-2">
+                                    <select class="form-select form-select-sm w-auto"
+                                            @bind="request.SelectedTemplate"
+                                            disabled="@busy"
+                                            aria-label="@($"Template for {request.Name}")">
+                                        @foreach (var template in availableTemplates)
+                                        {
+                                            <option value="@template">@template</option>
+                                        }
+                                    </select>
+                                    <button class="btn btn-sm btn-success"
+                                            @onclick="() => ApproveRequestAsync(request)"
+                                            disabled="@busy">
+                                        Approve
+                                    </button>
+                                    <button class="btn btn-sm btn-outline-danger"
+                                            @onclick="() => RejectRequestAsync(request)"
+                                            disabled="@busy">
+                                        Reject
+                                    </button>
+                                </div>
+                            </div>
+                            <code class="small text-break user-select-all">@request.Fingerprint</code>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div>
+            <h2 class="h6 mb-2">Config Files</h2>
+            <div class="row g-2 mb-2">
+                <div class="col-12 col-md-6">
+                    <select class="form-select form-select-sm"
+                            value="@selectedFile"
+                            @onchange="OnFileSelectedAsync"
+                            disabled="@busy"
+                            aria-label="Select config file">
+                        <option value="">-- Select a file --</option>
+                        @foreach (var file in files)
+                        {
+                            <option value="@file">@file</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-12 col-md-6">
+                    <div class="input-group input-group-sm">
+                        <input type="text"
+                               class="form-control"
+                               placeholder="New path (e.g. incoming/peers/laptop)"
+                               @bind="newFilePath"
+                               disabled="@busy" />
+                        <button class="btn btn-outline-secondary"
+                                @onclick="CreateNewFileAsync"
+                                disabled="@(busy || string.IsNullOrWhiteSpace(newFilePath))">
+                            Open / New
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(selectedFile))
+            {
+                <div class="small text-body-secondary mb-1">Editing: <code>@selectedFile</code></div>
+                <textarea class="form-control font-monospace mb-2"
+                          rows="8"
+                          @bind="fileContent"
+                          disabled="@busy"></textarea>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-sm btn-primary" @onclick="SaveFileAsync" disabled="@busy">
+                            Save
+                        </button>
+                        <button class="btn btn-sm btn-outline-danger" @onclick="DeleteFileAsync" disabled="@busy">
+                            Delete
+                        </button>
+                    </div>
+                    <span class="small text-body-secondary">Restart the app/server to apply peer or service changes.</span>
+                </div>
+            }
+        </div>
+    </div>
+</section>
+
+@code
+{
+    private readonly List<string> files = new();
+    private readonly List<string> availableTemplates = new();
+    private readonly List<PendingRequestItem> pendingRequests = new();
+    private string selectedFile = string.Empty;
+    private string newFilePath = string.Empty;
+    private string fileContent = string.Empty;
+    private string? statusMessage;
+    private bool isError;
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        busy = true;
+        try
+        {
+            var listed = await ConfigService.ListFilesAsync();
+            files.Clear();
+            files.AddRange(listed);
+
+            availableTemplates.Clear();
+            foreach (var file in files)
+            {
+                if (file.StartsWith("incoming/templates/", StringComparison.Ordinal))
+                {
+                    var name = file["incoming/templates/".Length..];
+                    if (!string.IsNullOrWhiteSpace(name))
+                        availableTemplates.Add(name);
+                }
+            }
+            if (!availableTemplates.Contains("ro", StringComparer.Ordinal))
+                availableTemplates.Add("ro");
+            if (!availableTemplates.Contains("min", StringComparer.Ordinal))
+                availableTemplates.Add("min");
+
+            pendingRequests.Clear();
+            foreach (var file in files.Where(f => f.StartsWith("incoming/requests/", StringComparison.Ordinal)))
+            {
+                var name = file["incoming/requests/".Length..];
+                var content = await ConfigService.ReadFileAsync(file);
+                var fingerprint = ExtractFingerprint(content);
+                pendingRequests.Add(new PendingRequestItem
+                {
+                    Path = file,
+                    Name = name,
+                    Fingerprint = fingerprint,
+                    SelectedTemplate = availableTemplates.Contains("ro", StringComparer.Ordinal)
+                        ? "ro"
+                        : availableTemplates[0]
+                });
+            }
+
+            if (!string.IsNullOrWhiteSpace(selectedFile) && files.Contains(selectedFile, StringComparer.Ordinal))
+            {
+                fileContent = await ConfigService.ReadFileAsync(selectedFile);
+            }
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, error: true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string ExtractFingerprint(string content)
+    {
+        var line = content.Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
+        if (string.IsNullOrWhiteSpace(line))
+            return string.Empty;
+        var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0 ? parts[0] : line;
+    }
+
+    private async Task ApproveRequestAsync(PendingRequestItem request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Fingerprint))
+        {
+            SetStatus($"Request '{request.Name}' does not contain a valid fingerprint.", error: true);
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            var peerPath = $"incoming/peers/{request.Name}";
+            if (files.Contains(peerPath, StringComparer.Ordinal))
+                peerPath = $"incoming/peers/{request.Name}-{Guid.NewGuid():N}"[..Math.Min(40, $"incoming/peers/{request.Name}-{Guid.NewGuid():N}".Length)];
+
+            await ConfigService.WriteFileAsync(peerPath, $"{request.Fingerprint} {request.SelectedTemplate}\n");
+            await ConfigService.DeleteFileAsync(request.Path);
+            SetStatus($"Approved '{request.Name}' with template '{request.SelectedTemplate}'. Restart the app/server to apply.", error: false);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, error: true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task RejectRequestAsync(PendingRequestItem request)
+    {
+        busy = true;
+        try
+        {
+            await ConfigService.DeleteFileAsync(request.Path);
+            SetStatus($"Removed request '{request.Name}'.", error: false);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, error: true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task OnFileSelectedAsync(ChangeEventArgs e)
+    {
+        var path = e.Value?.ToString() ?? string.Empty;
+        selectedFile = path;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            fileContent = string.Empty;
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            fileContent = await ConfigService.ReadFileAsync(path);
+            statusMessage = null;
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, error: true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task CreateNewFileAsync()
+    {
+        var target = newFilePath.Trim().Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(target))
+            return;
+
+        selectedFile = target;
+        newFilePath = string.Empty;
+        if (files.Contains(target, StringComparer.Ordinal))
+        {
+            busy = true;
+            try
+            {
+                fileContent = await ConfigService.ReadFileAsync(target);
+            }
+            catch (Exception ex)
+            {
+                SetStatus(ex.Message, error: true);
+            }
+            finally
+            {
+                busy = false;
+            }
+        }
+        else
+        {
+            fileContent = string.Empty;
+        }
+    }
+
+    private async Task SaveFileAsync()
+    {
+        if (string.IsNullOrWhiteSpace(selectedFile))
+            return;
+
+        busy = true;
+        try
+        {
+            await ConfigService.WriteFileAsync(selectedFile, fileContent);
+            SetStatus($"Saved '{selectedFile}'. Restart the app/server to apply changes.", error: false);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, error: true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteFileAsync()
+    {
+        if (string.IsNullOrWhiteSpace(selectedFile))
+            return;
+
+        busy = true;
+        try
+        {
+            var deleted = selectedFile;
+            await ConfigService.DeleteFileAsync(deleted);
+            selectedFile = string.Empty;
+            fileContent = string.Empty;
+            SetStatus($"Deleted '{deleted}'. Restart the app/server to apply changes.", error: false);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, error: true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void SetStatus(string message, bool error)
+    {
+        statusMessage = message;
+        isError = error;
+    }
+
+    private sealed class PendingRequestItem
+    {
+        public string Path { get; init; } = string.Empty;
+        public string Name { get; init; } = string.Empty;
+        public string Fingerprint { get; init; } = string.Empty;
+        public string SelectedTemplate { get; set; } = "ro";
+    }
+}
