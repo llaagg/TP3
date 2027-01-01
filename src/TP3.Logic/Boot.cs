@@ -18,7 +18,9 @@ public static class Boot
         {
             // binding for config folder
             
-            var configDir = Path.Combine(AppContext.BaseDirectory, "config");
+            var configDir = initFile is null
+                ? Path.Combine(AppContext.BaseDirectory, "config")
+                : Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(configDir);
             var configDirBinding = $"bind {TP3PathArguments.Escape(FileSystemService.ToServicePath(configDir))} /config";
 
@@ -97,7 +99,9 @@ public static class Boot
             using var writer = new StreamWriter(file, new UTF8Encoding(false, true));
             writer.WriteLine("# TP3 services. Comment out a service to disable it; restart to apply changes.");
             foreach (var service in available)
+            {
                 writer.WriteLine($"{(service.DefaultEnabled ? "" : "# ")}service {service.ServiceName}");
+            }
         }
     }
 

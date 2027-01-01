@@ -20,6 +20,8 @@ public static class TailscaleConnection
     public static void Bind(Socket socket)
     {
         ArgumentNullException.ThrowIfNull(socket);
+        if (OperatingSystem.IsAndroid())
+            return;
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("A verified Tailscale-bound client socket is currently supported only on Linux.");
 
@@ -32,6 +34,12 @@ public static class TailscaleConnection
     public static void Validate(Socket socket)
     {
         ArgumentNullException.ThrowIfNull(socket);
+        if (OperatingSystem.IsAndroid())
+        {
+            if (socket.RemoteEndPoint is not IPEndPoint androidRemote || !IsTailscaleAddress(androidRemote.Address))
+                throw new InvalidOperationException("TP3 connections must use Tailscale addresses.");
+            return;
+        }
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("A verified Tailscale-bound client socket is currently supported only on Linux.");
         if (socket.LocalEndPoint is not IPEndPoint local || socket.RemoteEndPoint is not IPEndPoint remote ||

@@ -10,6 +10,7 @@ using TP3.Logic.Templates;
 using TP3.Service.DataBase;
 using TP3.Service.PS;
 using TP3.Service.Mobile;
+using TP3.Service.TailScale;
 
 namespace TP3.GUI.Maui;
 
@@ -74,9 +75,8 @@ public static class MauiProgram
 			new ServiceDescriptor<IncomingService>(true, () => new IncomingService(),
 				"incoming"),
 
-			// not on mobile
-			// new ServiceDescriptor<TailScaleService>(true, () => new TailScaleService(logger: logger),
-			//     "tailscale"),
+			new ServiceDescriptor<TailScaleService>(true, () => new TailScaleService(logger: logger),
+				"tailscale"),
 
 			new ServiceDescriptor<DataBaseService>(true, () => new DataBaseService(
 				Path.Combine(FileSystem.AppDataDirectory, "databases")),

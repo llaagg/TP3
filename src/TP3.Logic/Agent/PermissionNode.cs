@@ -11,6 +11,7 @@ internal sealed class PermissionNode(INode node, bool writable) : INode
     public NodeType NodeType => node.NodeType;
     public ulong Length => node.Length;
     public IEnumerable<INode>? Children => node.Children?.Select(child => new PermissionNode(child, writable));
+    public INode? FindChild(string name) => node.FindChild(name) is { } child ? new PermissionNode(child, writable) : null;
     public IMeta? GetMeta() => node.GetMeta();
 
     public async Task<ITP3DataStream?> Get()

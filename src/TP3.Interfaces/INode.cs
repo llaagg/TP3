@@ -29,4 +29,7 @@ public interface INode
     Task<ITP3DataStream?> Get();
 
     IMeta? GetMeta() {return null;}
+
+    INode? FindChild(string name) =>
+        Children?.FirstOrDefault(child => child.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 }

@@ -132,7 +132,7 @@ public partial class Trunk : INode
     }
 
     private static INode? FindChild(INode parent, string name) =>
-        parent.Children?.FirstOrDefault(child => child.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        parent.FindChild(name);
 
     private INode[] ProjectChildren(IEnumerable<INode>? children, Binding binding)
     {

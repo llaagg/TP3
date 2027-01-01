@@ -27,12 +27,12 @@ public sealed class PathWalker
         
         foreach (var segment in segments)
         {
-            if (current.Children is null)
+            if (current.NodeType != NodeType.Directory)
             {
                 yield break;
             }
 
-            current = current?.Children.FirstOrDefault(child => string.Equals(child?.Name, segment, StringComparison.OrdinalIgnoreCase));
+            current = current.FindChild(segment);
 
             if (current is null)
             {

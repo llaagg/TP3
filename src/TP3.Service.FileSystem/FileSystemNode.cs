@@ -52,6 +52,30 @@ public class FileSystemNode : INode
         }
     }
 
+    public INode? FindChild(string name)
+    {
+        if (!IsDirectory || string.IsNullOrEmpty(name) || name is "." or ".." ||
+            name.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) >= 0)
+        {
+            return null;
+        }
+
+        var candidate = Path.Combine(this.AbsolutePath, name);
+        if (Directory.Exists(candidate) || File.Exists(candidate))
+        {
+            return new FileSystemNode(candidate, $"fs:{Guid.NewGuid():N}");
+        }
+
+        try
+        {
+            return Children?.FirstOrDefault(child => child.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     public ulong Length
     {
         get
