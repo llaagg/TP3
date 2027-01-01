@@ -22,7 +22,7 @@
             <h2 class="h6 mb-2">Pending Incoming Client Requests</h2>
             @if (pendingRequests.Count == 0)
             {
-                <div class="small text-body-secondary">No pending requests in <code>incoming/requests</code>.</div>
+                <div class="small text-body-secondary">No pending requests in <code>incoming/requests.list</code>.</div>
             }
             else
             {
@@ -31,12 +31,12 @@
                     {
                         <div class="list-group-item">
                             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                                <strong>@request.Name</strong>
+                                <strong>Client request</strong>
                                 <div class="d-flex align-items-center gap-2">
                                     <select class="form-select form-select-sm w-auto"
                                             @bind="request.SelectedTemplate"
                                             disabled="@busy"
-                                            aria-label="@($"Template for {request.Name}")">
+                                            aria-label="@($"Template for {request.Fingerprint}")">
                                         @foreach (var template in availableTemplates)
                                         {
                                             <option value="@template">@template</option>
@@ -81,7 +81,7 @@
                     <div class="input-group input-group-sm">
                         <input type="text"
                                class="form-control"
-                               placeholder="New path (e.g. incoming/peers/laptop)"
+                               placeholder="New path (e.g. incoming/templates/custom)"
                                @bind="newFilePath"
                                disabled="@busy" />
                         <button class="btn btn-outline-secondary"
@@ -105,7 +105,7 @@
                         <button class="btn btn-sm btn-primary" @onclick="SaveFileAsync" disabled="@busy">
                             Save
                         </button>
-                        <button class="btn btn-sm btn-outline-danger" @onclick="DeleteFileAsync" disabled="@busy">
+                        <button class="btn btn-sm btn-outline-danger" @onclick="DeleteFileAsync" disabled="@(busy || selectedFile is "incoming/peers.list" or "incoming/requests.list")">
                             Delete
                         </button>
                     </div>
@@ -124,6 +124,7 @@
     private string selectedFile = string.Empty;
     private string newFilePath = string.Empty;
     private string fileContent = string.Empty;
+    private string originalContent = string.Empty;
     private string? statusMessage;
     private bool isError;
     private bool busy;
@@ -158,25 +159,22 @@
                 availableTemplates.Add("min");
 
             pendingRequests.Clear();
-            foreach (var file in files.Where(f => f.StartsWith("incoming/requests/", StringComparison.Ordinal)))
+            if (files.Contains("incoming/requests.list", StringComparer.Ordinal))
             {
-                var name = file["incoming/requests/".Length..];
-                var content = await ConfigService.ReadFileAsync(file);
-                var fingerprint = ExtractFingerprint(content);
-                pendingRequests.Add(new PendingRequestItem
+                var content = await ConfigService.ReadFileAsync("incoming/requests.list");
+                _ = PeerApprovalRegistry.Parse(content);
+                foreach (var line in content.Split('\n'))
                 {
-                    Path = file,
-                    Name = name,
-                    Fingerprint = fingerprint,
-                    SelectedTemplate = availableTemplates.Contains("ro", StringComparer.Ordinal)
-                        ? "ro"
-                        : availableTemplates[0]
-                });
+                    var fingerprint = ExtractFingerprint(line);
+                    if (fingerprint.Length > 0)
+                        pendingRequests.Add(new PendingRequestItem { Fingerprint = fingerprint, SelectedTemplate = "min" });
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(selectedFile) && files.Contains(selectedFile, StringComparer.Ordinal))
             {
                 fileContent = await ConfigService.ReadFileAsync(selectedFile);
+                originalContent = fileContent;
             }
         }
         catch (Exception ex)
@@ -204,20 +202,15 @@
     {
         if (string.IsNullOrWhiteSpace(request.Fingerprint))
         {
-            SetStatus($"Request '{request.Name}' does not contain a valid fingerprint.", error: true);
+            SetStatus("Request does not contain a valid fingerprint.", error: true);
             return;
         }
 
         busy = true;
         try
         {
-            var peerPath = $"incoming/peers/{request.Name}";
-            if (files.Contains(peerPath, StringComparer.Ordinal))
-                peerPath = $"incoming/peers/{request.Name}-{Guid.NewGuid():N}"[..Math.Min(40, $"incoming/peers/{request.Name}-{Guid.NewGuid():N}".Length)];
-
-            await ConfigService.WriteFileAsync(peerPath, $"{request.Fingerprint} {request.SelectedTemplate}\n");
-            await ConfigService.DeleteFileAsync(request.Path);
-            SetStatus($"Approved '{request.Name}' with template '{request.SelectedTemplate}'. Restart the app/server to apply.", error: false);
+            await ConfigService.ApproveRequestAsync(request.Fingerprint, request.SelectedTemplate);
+            SetStatus($"Approved '{request.Fingerprint}' with template '{request.SelectedTemplate}'. Restart the app/server to apply.", error: false);
             await RefreshAsync();
         }
         catch (Exception ex)
@@ -235,8 +228,8 @@
         busy = true;
         try
         {
-            await ConfigService.DeleteFileAsync(request.Path);
-            SetStatus($"Removed request '{request.Name}'.", error: false);
+            await ConfigService.RejectRequestAsync(request.Fingerprint);
+            SetStatus($"Removed request '{request.Fingerprint}'.", error: false);
             await RefreshAsync();
         }
         catch (Exception ex)
@@ -256,6 +249,7 @@
         if (string.IsNullOrWhiteSpace(path))
         {
             fileContent = string.Empty;
+            originalContent = string.Empty;
             return;
         }
 
@@ -263,6 +257,7 @@
         try
         {
             fileContent = await ConfigService.ReadFileAsync(path);
+            originalContent = fileContent;
             statusMessage = null;
         }
         catch (Exception ex)
@@ -289,6 +284,7 @@
             try
             {
                 fileContent = await ConfigService.ReadFileAsync(target);
+                originalContent = fileContent;
             }
             catch (Exception ex)
             {
@@ -302,6 +298,7 @@
         else
         {
             fileContent = string.Empty;
+            originalContent = string.Empty;
         }
     }
 
@@ -313,7 +310,7 @@
         busy = true;
         try
         {
-            await ConfigService.WriteFileAsync(selectedFile, fileContent);
+            await ConfigService.ReplaceFileAsync(selectedFile, originalContent, fileContent);
             SetStatus($"Saved '{selectedFile}'. Restart the app/server to apply changes.", error: false);
             await RefreshAsync();
         }
@@ -339,6 +336,7 @@
             await ConfigService.DeleteFileAsync(deleted);
             selectedFile = string.Empty;
             fileContent = string.Empty;
+            originalContent = string.Empty;
             SetStatus($"Deleted '{deleted}'. Restart the app/server to apply changes.", error: false);
             await RefreshAsync();
         }
@@ -360,8 +358,6 @@
 
     private sealed class PendingRequestItem
     {
-        public string Path { get; init; } = string.Empty;
-        public string Name { get; init; } = string.Empty;
         public string Fingerprint { get; init; } = string.Empty;
         public string SelectedTemplate { get; set; } = "ro";
     }

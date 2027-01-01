@@ -24,8 +24,8 @@ public sealed class PeerApprovalRegistry : IPeerApprovalRegistry
         var lines = text.Split('\n');
         for (var index = 0; index < lines.Length; index++)
         {
-            var line = lines[index].Trim();
-            if (line.Length == 0 || line.StartsWith('#'))
+            var line = lines[index].Split('#', 2)[0].Trim();
+            if (line.Length == 0)
                 continue;
             var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length != 2 || parts[0].Length != 40 ||

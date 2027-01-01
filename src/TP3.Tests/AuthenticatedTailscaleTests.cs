@@ -22,7 +22,7 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"tp3-auth-transport-{Guid.NewGuid():N}");
 
     [Fact]
-    public async Task UnknownClientRequestCanBeMovedToPeersAndApprovedAfterRestart()
+    public async Task UnknownClientRequestCanBeApprovedAfterRestart()
     {
         var configDirectory = Path.Combine(directory, "server");
         using var server = new PgpService(configDirectory);
@@ -41,16 +41,17 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         Assert.Null(denied.result.Session);
         denied.client.Dispose();
         await denied.handler.WaitAsync(TimeSpan.FromSeconds(5));
-        var requestPath = Path.Combine(configDirectory, "incoming", "requests", "client01");
+        var requestPath = Path.Combine(configDirectory, "incoming", "requests.list");
         Assert.Equal($"{peerFingerprint} min\n", await File.ReadAllTextAsync(requestPath));
-        var peerPath = Path.Combine(configDirectory, "incoming", "peers", "client01");
-        File.Move(requestPath, peerPath);
+        var peerPath = Path.Combine(configDirectory, "incoming", "peers.list");
+        await File.WriteAllTextAsync(peerPath, await File.ReadAllTextAsync(requestPath));
+        await File.WriteAllTextAsync(requestPath, "");
 
         denied = await Connect(transport, client, serverFingerprint);
         Assert.Null(denied.result.Session);
         denied.client.Dispose();
         await denied.handler.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Empty(Directory.GetFiles(Path.Combine(configDirectory, "incoming", "requests")));
+        Assert.Equal("", await File.ReadAllTextAsync(requestPath));
 
         using var restartedIdentity = new PgpService(configDirectory);
         using var restartedIncoming = new IncomingService();
@@ -74,13 +75,13 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         var configDirectory = Path.Combine(directory, "server");
         var clientDirectory = Path.Combine(directory, "client");
         Directory.CreateDirectory(Path.Combine(configDirectory, "incoming", "templates"));
-        Directory.CreateDirectory(Path.Combine(configDirectory, "incoming", "peers"));
+        Directory.CreateDirectory(Path.Combine(configDirectory, "incoming"));
         var file = Path.Combine(configDirectory, "data.txt");
         await File.WriteAllTextAsync(file, "initial");
         using var server = new PgpService(configDirectory);
         using var clientIdentity = new PgpService(clientDirectory);
         await clientIdentity.EnsureInitializedAsync();
-        await File.WriteAllTextAsync(Path.Combine(configDirectory, "incoming", "peers", "client01"),
+        await File.WriteAllTextAsync(Path.Combine(configDirectory, "incoming", "peers.list"),
             $"{PeerApprovalRegistry.GetFingerprint(clientIdentity.PublicKey)} custom\n");
         var path = TP3.Protocol.Crud.TP3PathArguments.Escape(FileSystemService.ToServicePath(file));
         await File.WriteAllTextAsync(Path.Combine(configDirectory, "incoming", "templates", "custom"),
@@ -138,8 +139,8 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         await clientIdentity.EnsureInitializedAsync();
         var clientFingerprint = PeerApprovalRegistry.GetFingerprint(clientIdentity.PublicKey);
         var configDirectory = Path.Combine(directory, "server");
-        Directory.CreateDirectory(Path.Combine(configDirectory, "incoming", "peers"));
-        var configPath = Path.Combine(configDirectory, "incoming", "peers", "client01");
+        Directory.CreateDirectory(Path.Combine(configDirectory, "incoming"));
+        var configPath = Path.Combine(configDirectory, "incoming", "peers.list");
         await File.WriteAllTextAsync(configPath, $"{clientFingerprint} ro\n");
         using var incoming = new IncomingService();
         using var agent = new Tp3Agent(services: [serverIdentity, incoming],
@@ -244,8 +245,8 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
         using var clientIdentity = new PgpService(clientDirectory);
         await clientIdentity.EnsureInitializedAsync();
         var configDirectory = Path.Combine(directory, "server");
-        Directory.CreateDirectory(Path.Combine(configDirectory, "incoming", "peers"));
-        await File.WriteAllTextAsync(Path.Combine(configDirectory, "incoming", "peers", "client01"),
+        Directory.CreateDirectory(Path.Combine(configDirectory, "incoming"));
+        await File.WriteAllTextAsync(Path.Combine(configDirectory, "incoming", "peers.list"),
             $"{PeerApprovalRegistry.GetFingerprint(clientIdentity.PublicKey)} min\n");
         using var incoming = new IncomingService();
         using var agent = new Tp3Agent(services: [serverIdentity, incoming],
@@ -325,7 +326,7 @@ public sealed class AuthenticatedTailscaleTests : IDisposable
             new TP3Message { Tag = "root", AttachRequest = new TP3AttachRequest() }));
         await Assert.ThrowsAsync<InvalidDataException>(() => handler);
         Assert.Null(incoming.PeerApprovals.Find(new string('F', 40)));
-        Assert.Empty(Directory.GetFiles(Path.Combine(configDirectory, "incoming", "requests")));
+        Assert.Equal("", await File.ReadAllTextAsync(Path.Combine(configDirectory, "incoming", "requests.list")));
     }
 
     [Fact]

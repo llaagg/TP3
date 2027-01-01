@@ -64,10 +64,9 @@ The generated `min` and `ro` templates expose PGP status and, for `ro`, the
 public key. Administrators may create other templates with explicit exports.
 Agent-local service calls remain trusted and use the shared tree.
 
-The Incoming service reads files in `config/incoming/peers/` at initialization.
-Each file contains one verified full fingerprint and template name. File names
-are administrative labels, not authenticated hostnames; use a unique name such
-as `client01` for localhost or an unknown hostname. The
+The Incoming service reads `config/incoming/peers.list` at initialization.
+Each non-comment line contains one verified full fingerprint and template name;
+`#` starts a comment. The
 corresponding `config/incoming/templates/<name>` contains `bind <source>
 <destination> ro|rw` lines. Each source is resolved in the shared tree after
 the init script, and bindings populate an initially empty peer root. `ro`
@@ -77,10 +76,10 @@ Invalid entries, missing templates or invalid bindings prevent startup.
 Restart to apply changes,
 including removal or reassignment; existing sessions remain active until then.
 After a valid client proof, an unapproved client is denied and a request is saved
-under `config/incoming/requests/` with a generated `clientNN` name and `min`
+in `config/incoming/requests.list` with the `min`
 template. The administrator must independently verify its fingerprint and review
-the template before moving it to `peers/` and restarting. Repeated requests do
-not overwrite files; the pending directory is limited to 1024 entries. Hostnames
+the template before approving it in the GUI or moving its line to `peers.list`
+and restarting. Repeated requests are deduplicated; the list is limited to 1024 entries. Hostnames
 are not part of the authentication protocol. Protect these files from unauthorized modification,
 including through the filesystem and WebDAV services. The server fingerprint is
 available in the trusted local tree at `/services/pgp/state/fingerprint`.
@@ -156,8 +155,8 @@ The standalone server enables Tailscale by default on port 5000; set `port`
 in `config/tail-scale-service/settings.conf` to change it or comment out
 `service tailscale` to disable it. The PGP and Incoming services must also be
 enabled. New boot files enable Incoming by default; existing installations must
-add `service incoming` if missing and split entries from the old `peers.conf`
-into individual files in `config/incoming/peers/`. Move and rename `template-<name>.conf` files
+add `service incoming` if missing. Old per-client files and `peers.conf` files
+are not loaded or migrated. Move and rename `template-<name>.conf` files
 from either directory to `config/incoming/templates/<name>` before restarting.
 Old policy paths are not loaded automatically.
 `localhost` must be `false`. The old attached and IPC listeners are disabled;

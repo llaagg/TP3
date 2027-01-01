@@ -94,9 +94,8 @@ public sealed class PgpServiceTests : IDisposable
         using var service = new IncomingService();
         var agent = ConfiguredAgent();
         await service.Init(agent);
-        var peersDirectory = Path.Combine(directory, "incoming", "peers");
-        Assert.True(Directory.Exists(peersDirectory));
-        var path = Path.Combine(peersDirectory, "client01");
+        var path = Path.Combine(directory, "incoming", "peers.list");
+        Assert.True(File.Exists(path));
         var fingerprint = PeerApprovalRegistry.GetFingerprint(PgpCrypt.GenerateKeyPair("peer@example.test").publicKey);
         await File.WriteAllTextAsync(path, $"{fingerprint} ro\n");
         Assert.Null(service.PeerApprovals.Find(fingerprint));
@@ -124,8 +123,8 @@ public sealed class PgpServiceTests : IDisposable
     [Fact]
     public async Task InvalidPeerConfigurationPreventsAgentStart()
     {
-        Directory.CreateDirectory(Path.Combine(directory, "incoming", "peers"));
-        await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "peers", "client01"), "not-a-fingerprint ro");
+        Directory.CreateDirectory(Path.Combine(directory, "incoming"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "incoming", "peers.list"), "not-a-fingerprint ro");
         using var service = new IncomingService();
         using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(directory));
         await agent.Init();
@@ -137,8 +136,7 @@ public sealed class PgpServiceTests : IDisposable
     {
         var incomingDirectory = Path.Combine(directory, "incoming");
         Directory.CreateDirectory(Path.Combine(incomingDirectory, "templates"));
-        Directory.CreateDirectory(Path.Combine(incomingDirectory, "peers"));
-        await File.WriteAllTextAsync(Path.Combine(incomingDirectory, "peers", "client01"), $"{new string('A', 40)} custom\n");
+        await File.WriteAllTextAsync(Path.Combine(incomingDirectory, "peers.list"), $"{new string('A', 40)} custom\n");
         await File.WriteAllTextAsync(Path.Combine(incomingDirectory, "templates", "custom"), "bind /late /export ro\n");
         using var pgp = new PgpService(directory);
         using var incoming = new IncomingService();
@@ -152,39 +150,36 @@ public sealed class PgpServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("# comment only\n")]
-    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ro\nBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB min\n")]
+    [InlineData("invalid ro\n")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")]
     public async Task InvalidPeerFilePreventsInitialization(string content)
     {
-        var peers = Path.Combine(directory, "incoming", "peers");
+        var peers = Path.Combine(directory, "incoming");
         Directory.CreateDirectory(peers);
-        await File.WriteAllTextAsync(Path.Combine(peers, "client01"), content);
+        await File.WriteAllTextAsync(Path.Combine(peers, "peers.list"), content);
         using var service = new IncomingService();
         await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(ConfiguredAgent()));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.Start());
     }
 
     [Fact]
-    public async Task DuplicateFingerprintAcrossPeerFilesIsRejected()
+    public async Task DuplicateFingerprintInPeerListIsRejected()
     {
-        var peers = Path.Combine(directory, "incoming", "peers");
+        var peers = Path.Combine(directory, "incoming");
         Directory.CreateDirectory(peers);
-        await File.WriteAllTextAsync(Path.Combine(peers, "client01"), $"{new string('A', 40)} ro\n");
-        await File.WriteAllTextAsync(Path.Combine(peers, "other-host"), $"{new string('a', 40)} min\n");
+        await File.WriteAllTextAsync(Path.Combine(peers, "peers.list"), $"{new string('A', 40)} ro\n{new string('a', 40)} min\n");
         using var service = new IncomingService();
         await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(ConfiguredAgent()));
     }
 
     [Fact]
-    public async Task PeerFilesUseNamesAsLabelsAndFingerprintForAccess()
+    public async Task PeerListSupportsCommentsAndMultipleEntries()
     {
-        var peers = Path.Combine(directory, "incoming", "peers");
+        var peers = Path.Combine(directory, "incoming");
         Directory.CreateDirectory(peers);
         var first = new string('A', 40);
         var second = new string('B', 40);
-        await File.WriteAllTextAsync(Path.Combine(peers, "client01"), $"# localhost\n{first} ro\n");
-        await File.WriteAllTextAsync(Path.Combine(peers, "host.example"), $"{second} min\n");
+        await File.WriteAllTextAsync(Path.Combine(peers, "peers.list"), $"# localhost\n{first} ro\n# another host\n{second} min\n");
         using var service = new IncomingService();
         await service.Init(ConfiguredAgent());
         Assert.Equal("ro", service.PeerApprovals.Find(first));
@@ -199,32 +194,22 @@ public sealed class PgpServiceTests : IDisposable
         var first = new string('A', 40);
         var second = new string('B', 40);
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => service.RecordRequestAsync(first)));
-        var requests = Path.Combine(directory, "incoming", "requests");
-        await File.WriteAllTextAsync(Path.Combine(requests, "client01"), $"{first} ro\n");
+        var requests = Path.Combine(directory, "incoming", "requests.list");
+        await File.WriteAllTextAsync(requests, $"# pending\n{first} ro\n");
         await service.RecordRequestAsync(first);
         await service.RecordRequestAsync(second);
-        Assert.Equal(new[] { "client01", "client02" },
-            Directory.GetFiles(requests).Select(Path.GetFileName).OrderBy(name => name).ToArray());
-        Assert.Equal($"{first} ro\n", await File.ReadAllTextAsync(Path.Combine(requests, "client01")));
-        Assert.Equal($"{second} min\n", await File.ReadAllTextAsync(Path.Combine(requests, "client02")));
+        Assert.Equal($"# pending\n{first} ro\n{second} min\n", await File.ReadAllTextAsync(requests));
     }
 
     [Fact]
     public async Task PendingRequestLimitIsEnforced()
     {
-        var config = A.Fake<IServiceConfiguration>();
-        var agent = A.Fake<IAgent>();
-        A.CallTo(() => agent.Configuration).Returns(config);
-        A.CallTo(() => agent.GetTrunk()).Returns(new BaseDirectoryNode("/", "/"));
-        A.CallTo(() => config.ListFilesAsync("incoming", "peers")).Returns(Array.Empty<string>());
-        A.CallTo(() => config.ListFilesAsync("incoming", "requests"))
-            .Returns(Enumerable.Range(1, 1024).Select(i => $"client{i:D2}").ToArray());
-        A.CallTo(() => config.ReadTextAsync("incoming", A<string>._)).Returns("# empty\n");
         using var service = new IncomingService();
-        await service.Init(agent);
+        await service.Init(ConfiguredAgent());
+        var requests = Path.Combine(directory, "incoming", "requests.list");
+        await File.WriteAllTextAsync(requests, string.Concat(Enumerable.Range(1, 1024).Select(i => $"{i:X40} min\n")));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordRequestAsync(new string('A', 40)));
         Assert.Contains("limit", error.Message);
-        A.CallTo(() => config.CreateTextIfAbsentAsync(A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
     }
 
     [Fact]

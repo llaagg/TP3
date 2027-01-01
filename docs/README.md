@@ -228,27 +228,25 @@ Listener startup runs in the background; check the logs for Tailscale readiness
 or startup errors. Stop the standalone server with Ctrl+C or SIGTERM.
 ### Allow a client
 
-The Incoming service creates `config/incoming/peers/`. Obtain the client's full
-fingerprint with `tp3 identity` and verify it through a trusted channel. When an
-unknown client completes authentication, the server denies access and writes a
-request in `config/incoming/requests/`, such as `client01`. Verify the
-fingerprint, review or change its template, then move the file to
-`config/incoming/peers/` and restart the server. Requests default to `min`;
-moving one grants the access defined by that template. You can instead create
-a peer file manually, named for its hostname; for a localhost or unknown
-hostname, use a unique name such as `client01`. For example,
-`config/incoming/peers/client01` contains:
+The Incoming service creates `config/incoming/peers.list` and
+`config/incoming/requests.list`. Obtain the client's full fingerprint with
+`tp3 identity` and verify it through a trusted channel. When an unknown client
+completes authentication, the server denies access and adds a request to
+`requests.list`. In the GUI, open **Server**, refresh the configuration, select
+a template and approve the verified request. Alternatively, move its line to
+`peers.list`. Restart the server to apply the approval. Requests default to
+`min`; approval grants the access defined by the selected template.
+
+Each list contains one fingerprint and template per line, for example:
 
 ```text
 0123456789ABCDEF0123456789ABCDEF01234567     ro
 ```
 
-Names are administrator-chosen labels, not authenticated hostnames; access is
-based on the verified fingerprint. Each file must contain exactly one entry.
-Comment lines beginning with `#` are allowed. Duplicate fingerprints are rejected.
-Request filenames are generated as `client01`, `client02`, and so on; hostnames
-are not supplied by the authentication protocol. At most 1024 requests are kept;
-remove or approve old requests when the limit is reached.
+Blank lines and `#` comments, including after an entry, are allowed. Duplicate
+fingerprints are rejected. Hostnames are not supplied by the authentication
+protocol. At most 1024 requests are kept; remove or approve old requests when
+the limit is reached.
 
 The second column names a file in `config/incoming/templates/`: for example,
 `ro` uses `templates/ro`. The generated `min` and `ro` files expose PGP
@@ -276,9 +274,8 @@ The config directory is beside the server executable, or the directory
 containing the selected `--boot-file`.
 
 Existing installations must add `service incoming` to `boot.tp3` if needed.
-Split existing `peers.conf` entries from `config/pgp/` or `config/incoming/`
-into individual files under `config/incoming/peers/`. Old `peers.conf` files
-are not read. Move and rename any existing `template-<name>.conf` files from either
+Old per-client files and `peers.conf` files are not read or migrated. Move and
+rename any existing `template-<name>.conf` files from either
 directory to `config/incoming/templates/<name>` before restarting (for example,
 `template-ro.conf` becomes `templates/ro`). Old template paths are not used.
 The MAUI host also supports the Incoming service, but its network listener
