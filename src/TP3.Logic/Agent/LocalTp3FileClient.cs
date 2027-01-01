@@ -133,7 +133,7 @@ internal sealed class LocalTp3FileClient(IAgent agent, ITP3Logger? logger) : ITp
 
     private static uint GetChunkSize(uint iounit) => Math.Min(iounit == 0 ? ChunkSize : iounit, ChunkSize);
 
-    private sealed class LocalSession : INetworkTransport, INetworkPipe, ISharedNamespacePipe, IDisposable
+    internal sealed class LocalSession : INetworkTransport, INetworkPipe, ISharedNamespacePipe, IDisposable
     {
         private readonly IAgent agent;
         private readonly NetworkManager manager;
@@ -159,14 +159,19 @@ internal sealed class LocalTp3FileClient(IAgent agent, ITP3Logger? logger) : ITp
 
         public async Task<TP3Message> Send(TP3Message request, TP3Message.PayloadOneofCase expected)
         {
-            response = null;
-            await agent.Handle(this, request);
-            var result = response ?? throw new IOException("TP3 did not return a response.");
+            var result = await Send(request);
             if (result.PayloadCase == TP3Message.PayloadOneofCase.Error)
                 throw new IOException($"TP3 error: {result.Error.Message} {string.Join(" ", result.Error.Args)}");
             if (result.Tag != request.Tag || result.PayloadCase != expected)
                 throw new IOException($"Unexpected TP3 response: {result.PayloadCase}.");
             return result;
+        }
+
+        public async Task<TP3Message> Send(TP3Message request)
+        {
+            response = null;
+            await agent.Handle(this, request);
+            return response ?? throw new IOException("TP3 did not return a response.");
         }
 
         Task INetworkTransport.Send(INetworkPipe session, TP3Message message)

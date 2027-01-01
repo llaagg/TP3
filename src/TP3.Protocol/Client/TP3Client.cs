@@ -6,7 +6,7 @@ using TP3.Messages;
 
 namespace TP3.Protocol.Client;
 
-public class TP3Client
+public class TP3Client : ITP3Client
 {
     private int ipcPort = 5001;
     private readonly ITP3Logger? logger;

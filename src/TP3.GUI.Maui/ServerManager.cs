@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using System.Runtime.Versioning;
 using TP3.Agent.Logic.Agent;
+using TP3.Interfaces;
 using TP3.Service.FileSystem;
 
 [UnsupportedOSPlatform("browser")]
@@ -10,6 +11,7 @@ public class ServerManager : IServerManager
     private readonly ITP3Logger logger;
     private readonly string bootFile;
     private readonly List<IServiceDescriptor> serviceFactories;
+    private readonly TaskCompletionSource<IAgent> agentReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ServerManager(ITP3Logger logger, string bootFile, List<IServiceDescriptor> serviceFactories)
     {
@@ -20,13 +22,11 @@ public class ServerManager : IServerManager
 
     public Task StartServer()
     {
-        var thread = new Thread(async () =>
-        {
-            await StartServerThread(logger, bootFile, serviceFactories);
-        });
-        thread.Start();
+        _ = Task.Run(StartServerThread);
         return Task.CompletedTask;
     }
+
+    public Task<IAgent> GetAgentAsync() => agentReady.Task;
 
     public async Task StartServerCmd()
     {
@@ -53,16 +53,14 @@ public class ServerManager : IServerManager
     }
 
     
-    public static async Task StartServerThread(ITP3Logger logger, string bootFile, List<IServiceDescriptor> listOfServiceFactories)
+    private async Task StartServerThread()
     {
         try
         {
             logger.LogInformation("Starting server.");
 
-            var (services, boot) = Boot.ServiceInitizalization(bootFile, logger, listOfServiceFactories);
+            var (services, boot) = Boot.ServiceInitizalization(bootFile, logger, serviceFactories);
             logger.LogInformation("Server services initialized.");
-
-            await TP3.GUI.Maui.MauiProgram.EnsureLocalClientPeerApprovedAsync(boot.ConfigDirectory);
 
             using var ah = new TP3.Agent.Logic.Agent.Agent(logger,
                         services.Services.ToArray(),
@@ -74,11 +72,20 @@ public class ServerManager : IServerManager
 
             //instead of: await Boot.MainLoop(logger, ah);
             // we go directly... no posix on mobile
-            await ah.Start();
+            try
+            {
+                await ah.Start();
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Server services failed to start; local access remains available.");
+            }
+            agentReady.TrySetResult(ah);
             await Task.Delay(Timeout.Infinite);
         }
         catch (Exception ex)
         {
+            agentReady.TrySetException(ex);
             logger.LogError(ex, "Error starting server: " + ex.Message);
         }
     }

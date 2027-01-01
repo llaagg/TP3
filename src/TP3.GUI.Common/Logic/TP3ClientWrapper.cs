@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using TP3.Messages;
+using TP3.Protocol.Client;
 using TP3.Service.Pgp;
 
 public delegate void StatusChangedEventHandler(object sender, StatusChangedEventArgs e);
@@ -20,7 +21,8 @@ public sealed record FingerprintConfirmationRequest(string Host, int Port, strin
 
 public class TP3ClientWrapper
 {
-    private readonly TP3.Protocol.Client.TP3Client ipcClient;
+    private readonly ITP3Client ipcClient;
+    private readonly string serverDescription;
     private readonly ITP3Logger? logger;
     private readonly SemaphoreSlim connectionSemaphore = new(1, 1);
     private readonly object fingerprintLock = new();
@@ -34,7 +36,7 @@ public class TP3ClientWrapper
     public string? StatusMessage { get; private set; }
     public FingerprintConfirmationRequest? PendingFingerprint { get; private set; }
 
-    public TP3ClientWrapper(ITP3Logger? logger = null, string host = "127.0.0.1", int port = 5000)
+    public TP3ClientWrapper(ITP3Logger? logger = null, string host = "127.0.0.1", int port = 5000, ITP3Client? client = null)
     {
         this.logger = logger;
         this.host = host;
@@ -44,8 +46,9 @@ public class TP3ClientWrapper
         knownHosts = new KnownHosts(identityDirectory);
         var authenticator = new PgpClientAuthenticator(identityDirectory, ConfirmServerFingerprintAsync);
 
-        ipcClient = new TP3.Protocol.Client.TP3Client(port, logger, host: host,
+        ipcClient = client ?? new TP3.Protocol.Client.TP3Client(port, logger, host: host,
             authenticator: authenticator);
+        serverDescription = client is null ? "IPC server" : "local server";
         
         // get hostname and user name
         var hostname = Environment.MachineName;
@@ -130,9 +133,9 @@ public class TP3ClientWrapper
 
             try
             {
-                this.UpdateStatus("Connecting", "Attempting to connect to IPC server...");
+                this.UpdateStatus("Connecting", $"Attempting to connect to {serverDescription}...");
                 await ipcClient.ConnectAsync();
-                this.UpdateStatus("Connected", "Successfully connected to IPC server.");
+                this.UpdateStatus("Connected", $"Successfully connected to {serverDescription}.");
                 this.UpdateStatus("Attaching", "Attaching to root...");
                 var attachResult = await ipcClient.SendAndWaitOne(new TP3Message()
                 {
@@ -152,8 +155,8 @@ public class TP3ClientWrapper
             }
             catch (Exception ex)
             {
-                this.logger?.LogError(ex, "Failed to connect to IPC server.");
-                var failureMessage = $"Failed to connect to IPC server: {ex.Message}";
+                this.logger?.LogError(ex, "Failed to connect to {Server}.", serverDescription);
+                var failureMessage = $"Failed to connect to {serverDescription}: {ex.Message}";
                 try
                 {
                     await ipcClient.DisconnectAsync();
@@ -459,7 +462,7 @@ public class TP3ClientWrapper
                 finally
                 {
                     await ipcClient.DisconnectAsync();
-                    this.UpdateStatus("Disconnected", "Disconnected from IPC server.");
+                    this.UpdateStatus("Disconnected", $"Disconnected from {serverDescription}.");
                 }
             }
         }

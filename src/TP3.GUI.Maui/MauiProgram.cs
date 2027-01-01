@@ -11,6 +11,7 @@ using TP3.Service.DataBase;
 using TP3.Service.PS;
 using TP3.Service.Mobile;
 using TP3.Service.TailScale;
+using TP3.Agent.Logic.Agent;
 
 namespace TP3.GUI.Maui;
 
@@ -37,11 +38,15 @@ public static class MauiProgram
 		builder.Services.RegisterTP3();
 		builder.Services.AddSingleton<ServerLogger>();
 		builder.Services.AddSingleton<ILocalConfigService>(new LocalConfigService(configDirectory));
-		builder.Services.AddSingleton<IServerManager>(sp =>
+		builder.Services.AddSingleton<ServerManager>(sp =>
 		{
 			var logger = sp.GetRequiredService<ServerLogger>();
 			return new ServerManager(logger, bootFile, CreateServiceFactories(bootFile, logger));
 		});
+		builder.Services.AddSingleton<IServerManager>(sp => sp.GetRequiredService<ServerManager>());
+		builder.Services.AddSingleton<TP3ClientWrapper>(sp => new TP3ClientWrapper(
+			sp.GetRequiredService<ITP3Logger>(),
+			client: new InProcessTP3Client(sp.GetRequiredService<ServerManager>().GetAgentAsync)));
 
 #if DEBUG
 		builder.Services.AddBlazorWebViewDeveloperTools();
@@ -109,29 +114,4 @@ public static class MauiProgram
 		return listOfServiceFactories;
 	}
 
-	internal static async Task EnsureLocalClientPeerApprovedAsync(string configDirectory)
-	{
-		var fingerprint = await TP3.Service.Pgp.PgpClientAuthenticator
-			.EnsureClientFingerprintAsync()
-			.ConfigureAwait(false);
-		var peersDirectory = Path.Combine(configDirectory, "incoming", "peers");
-		Directory.CreateDirectory(peersDirectory);
-		foreach (var file in Directory.EnumerateFiles(peersDirectory))
-		{
-			try
-			{
-				var content = await File.ReadAllTextAsync(file).ConfigureAwait(false);
-				if (TP3.Service.Pgp.PeerApprovalRegistry.Parse(content).Find(fingerprint) is not null)
-					return;
-			}
-			catch
-			{
-				// Ignore unrelated or malformed peer files; another entry may still match or local will be added.
-			}
-		}
-
-		var localPeerPath = Path.Combine(peersDirectory, "local");
-		if (!File.Exists(localPeerPath))
-			await File.WriteAllTextAsync(localPeerPath, $"{fingerprint} ro\n").ConfigureAwait(false);
-	}
 }

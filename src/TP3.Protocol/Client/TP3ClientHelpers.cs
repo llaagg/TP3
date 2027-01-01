@@ -6,7 +6,7 @@ public static class TP3ClientHelpers
 {
     private static readonly SemaphoreSlim semaphoreSlim = new SemaphoreSlim(1, 1);
 
-    public static async Task<TP3Message?> SendAndWaitOne(this TP3Client ipcClient, TP3Message request, ITP3Logger? logger = null)
+    public static async Task<TP3Message?> SendAndWaitOne(this ITP3Client ipcClient, TP3Message request, ITP3Logger? logger = null)
     {
         await semaphoreSlim.WaitAsync();
         try
@@ -19,7 +19,7 @@ public static class TP3ClientHelpers
         }
     }
 
-    private static async Task<TP3Message?> SendAndWaitOneInternal(TP3Client ipcClient, TP3Message request, ITP3Logger? logger = null)
+    private static async Task<TP3Message?> SendAndWaitOneInternal(ITP3Client ipcClient, TP3Message request, ITP3Logger? logger = null)
     {
         logger?.LogInformation("Sending request to IPC server: {Request}", request);
         await ipcClient.SendMessageAsync(request);
@@ -30,7 +30,7 @@ public static class TP3ClientHelpers
 
 
     
-    public static async Task<TP3.Messages.TP3Message?> ReceiveSingleResponse(this TP3Client ipcClient, ITP3Logger? logger = null)
+    public static async Task<TP3.Messages.TP3Message?> ReceiveSingleResponse(this ITP3Client ipcClient, ITP3Logger? logger = null)
     {
         await semaphoreSlim.WaitAsync();
         try
@@ -43,7 +43,7 @@ public static class TP3ClientHelpers
         }
     }
 
-    private static async Task<TP3.Messages.TP3Message?> ReceiveSingleResponseInternal(TP3Client ipcClient, ITP3Logger? logger = null)
+    private static async Task<TP3.Messages.TP3Message?> ReceiveSingleResponseInternal(ITP3Client ipcClient, ITP3Logger? logger = null)
     {
         logger?.LogInformation("Listening for a single response from the IPC server...");
         await foreach (var response in ipcClient.ListenAsync())
@@ -54,7 +54,7 @@ public static class TP3ClientHelpers
         return null;
     }
 
-    public static Stream GetStream(this TP3Client pipe, TP3Message openResponse, ITP3Logger? logger = null)
+    public static Stream GetStream(this ITP3Client pipe, TP3Message openResponse, ITP3Logger? logger = null)
     {
         IEnumerable<TP3ReadResponse> data = pipe.SynchronousDataProvider(openResponse.Tag, openResponse.OpenResponse.Iounit, logger);
         TP3ReadResponseDataStream stream = new TP3ReadResponseDataStream(data);
@@ -62,26 +62,36 @@ public static class TP3ClientHelpers
         return stream;
     }
 
-    public static IEnumerable<TP3StatPayload> ReadDirectory(this TP3Client pipe, TP3Message openResponse, ITP3Logger? logger = null)
+    public static IEnumerable<TP3StatPayload> ReadDirectory(this ITP3Client pipe, TP3Message openResponse, ITP3Logger? logger = null)
     {
-        IEnumerable<TP3ReadResponse> data = pipe.SynchronousDataProvider(openResponse.Tag, openResponse.OpenResponse.Iounit, logger);
-        TP3ReadResponseDataStream stream = new TP3ReadResponseDataStream(data);
+        ulong offset = 0;
+        while (true)
+        {
+            var request = new TP3Message
+            {
+                Tag = openResponse.Tag,
+                ReadRequest = new TP3ReadRequest { Offset = offset, MaxBytes = openResponse.OpenResponse.Iounit }
+            };
+            var response = Task.Run(() => pipe.SendAndWaitOne(request, logger)).GetAwaiter().GetResult()
+                ?? throw new IOException("TP3 did not return a directory response.");
+            if (response.PayloadCase == TP3Message.PayloadOneofCase.Error)
+                throw new IOException($"TP3 directory read failed: {response.Error.Message}");
+            if (response.PayloadCase != TP3Message.PayloadOneofCase.ReadResponse)
+                throw new IOException($"Unexpected TP3 directory response: {response.PayloadCase}.");
+            if (response.ReadResponse.Data.IsEmpty)
+                yield break;
 
-        // // diagnostic: read all data and deserialize to TP3StatPayload
-        // StreamReader reader = new StreamReader(stream);
-        // var ms = new MemoryStream();
-        // stream.CopyTo(ms);
-        // ms.Position = 0;
-
-        // // what do we hwve there...
-        // string json = new StreamReader(ms).ReadToEnd();
-        // ms.Position = 0;
-
-        var stats = TP3StatPayloadExtensions.Deserilize(stream);
-        return stats;
+            using var stream = new MemoryStream(response.ReadResponse.Data.ToByteArray());
+            var entries = TP3StatPayloadExtensions.Deserilize(stream).ToArray();
+            if (entries.Length == 0)
+                throw new InvalidDataException("A directory response contained no entries.");
+            foreach (var entry in entries)
+                yield return entry;
+            offset += (ulong)entries.Length;
+        }
     }
 
-    private static IEnumerable<TP3ReadResponse> SynchronousDataProvider(this TP3Client ipcClient, string tag, uint maxBytes = 0, ITP3Logger? logger = null)
+    private static IEnumerable<TP3ReadResponse> SynchronousDataProvider(this ITP3Client ipcClient, string tag, uint maxBytes = 0, ITP3Logger? logger = null)
     {
         var offset = 0UL;
         while (true)

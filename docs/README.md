@@ -150,6 +150,10 @@ browser, commands, and client logs; Server provides local configuration, incomin
 client approvals, and separate server logs. The latest 1,000 entries per log are
 kept in memory for the current app session.
 Restart the app to apply configuration changes.
+The MAUI client connects directly to its embedded server with full local access;
+it does not require IPC or Tailscale or create a local peer approval. Those
+services remain available for remote connections when enabled; remote clients
+still require peer approval.
 When the server requests a Tailscale sign-in, its authorization link appears
 above both sections until the listener starts or fails. The current Lyrascale
 package does not include an Android native runtime, so the Android app cannot
