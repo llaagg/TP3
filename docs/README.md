@@ -145,6 +145,16 @@ Validated in tests (notably `src/TP3.Tests/FlowTest.cs`):
 - Main solution: `src/TP3.slnx`
 - MAUI GUI project: `src/TP3.GUI.Maui/TP3.GUI.Maui.csproj`
 
+The MAUI app has Client and Server sections. Client provides the connection,
+browser, commands, and client logs; Server provides local configuration, incoming
+client approvals, and separate server logs. The latest 1,000 entries per log are
+kept in memory for the current app session.
+Restart the app to apply configuration changes.
+When the server requests a Tailscale sign-in, its authorization link appears
+above both sections until the listener starts or fails. The current Lyrascale
+package does not include an Android native runtime, so the Android app cannot
+start that listener or request a sign-in yet.
+
 ## Release builds
 
 To publish the MAUI Android app, install the .NET MAUI Android workload, Android

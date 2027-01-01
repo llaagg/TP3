@@ -35,10 +35,11 @@ public static class MauiProgram
 		builder.Services.AddMauiBlazorWebView();
 
 		builder.Services.RegisterTP3();
+		builder.Services.AddSingleton<ServerLogger>();
 		builder.Services.AddSingleton<ILocalConfigService>(new LocalConfigService(configDirectory));
 		builder.Services.AddSingleton<IServerManager>(sp =>
 		{
-			var logger = sp.GetRequiredService<ITP3Logger>();
+			var logger = sp.GetRequiredService<ServerLogger>();
 			return new ServerManager(logger, bootFile, CreateServiceFactories(bootFile, logger));
 		});
 

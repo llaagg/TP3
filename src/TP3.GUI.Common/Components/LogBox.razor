@@ -1,26 +1,40 @@
 @inject ITP3Logger logger;
+@implements IDisposable
 
-<pre class="w-100">@loglines
-</pre>
+<pre class="w-100">@loglines</pre>
 
 
 @code
 {
-    public string loglines {get; set;} = "";
+    [Parameter]
+    public ITP3Logger? Source { get; set; }
+
+    private string loglines = "";
+    private MauiLogger? mauiLogger;
 
     override protected void OnInitialized()
     {
-        var m = logger as MauiLogger;
-        if (m != null)
+        mauiLogger = (Source ?? logger) as MauiLogger;
+        if (mauiLogger is not null)
         {
-            m.OnLogMessage += (logLevel, message) =>
-            {
-                // leve and short timestamp
-                string line = $"[{logLevel.ToString()} {DateTime.Now:HH:mm:ss}] {message}";
-                Console.WriteLine(line);
-                loglines = line + "\n" + loglines; 
-                InvokeAsync(StateHasChanged);
-            };
+            mauiLogger.OnLogMessage += HandleLogMessage;
+            loglines = mauiLogger.GetLogLines();
         }
+    }
+
+    private void HandleLogMessage(global::LogLevel logLevel, string message)
+    {
+        Console.WriteLine($"[{logLevel} {DateTime.Now:HH:mm:ss}] {message}");
+        _ = InvokeAsync(() =>
+        {
+            loglines = mauiLogger?.GetLogLines() ?? string.Empty;
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        if (mauiLogger is not null)
+            mauiLogger.OnLogMessage -= HandleLogMessage;
     }
 }

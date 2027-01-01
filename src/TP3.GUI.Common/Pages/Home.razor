@@ -9,24 +9,34 @@
 <header class="d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div>
         <h1 class="h4 mb-0">TP3</h1>
-        <div class="small text-body-secondary">Browse files and run commands</div>
+        <div class="small text-body-secondary">@(showServer ? "Manage the local server" : "Browse files and run commands")</div>
     </div>
-    <div class="d-flex align-items-center gap-2">
-        @if (localConfig is not null)
-        {
-            <button class="btn btn-sm btn-outline-secondary" @onclick="ToggleConfig">
-                @(showConfig ? "Hide Config" : "Config")
-            </button>
-        }
+    <div hidden="@showServer">
         <ConnectionStatus OnConnectionChanged="StateHasChanged" />
     </div>
 </header>
 
+@if (serverLogger?.TailscaleSignInUrl is { } signInUrl)
+{
+    <div class="alert alert-warning mt-3" role="status">
+        Tailscale needs authorization.
+        <a href="@signInUrl" target="_blank" rel="noopener noreferrer">Open the Tailscale sign-in page</a>
+        or copy this address: <code class="user-select-all text-break">@signInUrl</code>
+    </div>
+}
+
+@if (localConfig is not null)
+{
+    <nav class="d-flex gap-2 mt-3" aria-label="App sections">
+        <button class="btn @(showServer ? "btn-outline-secondary" : "btn-primary")"
+                aria-pressed="@(!showServer)" @onclick="() => showServer = false">Client</button>
+        <button class="btn @(showServer ? "btn-primary" : "btn-outline-secondary")"
+                aria-pressed="@showServer" @onclick="OpenServer">Server</button>
+    </nav>
+}
+
+<div hidden="@showServer">
 <Framed>
-    @if (showConfig && localConfig is not null)
-    {
-        <ConfigEditorControl />
-    }
     @if(TP3Client.Status == "Attached")
     {
         <div class="row g-3">
@@ -78,12 +88,42 @@
         </div>
     }
 </Framed>
+@if (localConfig is not null)
+{
+    <section class="card mt-3">
+        <div class="card-header fw-semibold">Client Logs</div>
+        <div class="card-body overflow-auto" style="max-height: 300px;">
+            <LogBox />
+        </div>
+    </section>
+}
+</div>
+
+@if (localConfig is not null)
+{
+    <div hidden="@(!showServer)">
+        <Framed>
+            @if (serverOpened)
+            {
+                <ConfigEditorControl />
+            }
+            <section class="card rounded-1">
+                <div class="card-header fw-semibold">Server Logs</div>
+                <div class="card-body overflow-auto" style="max-height: 300px;">
+                    <LogBox Source="serverLogger" />
+                </div>
+            </section>
+        </Framed>
+    </div>
+}
 
 @code
 {
     private readonly List<DynamicFrame> frames = new();
     private ILocalConfigService? localConfig;
-    private bool showConfig;
+    private ServerLogger? serverLogger;
+    private bool showServer;
+    private bool serverOpened;
 
     private string Tag=String.Empty;
 
@@ -116,12 +156,18 @@
     protected override void OnInitialized()
     {
         localConfig = Services.GetService<ILocalConfigService>();
+        if (localConfig is not null)
+        {
+            serverLogger = Services.GetRequiredService<ServerLogger>();
+            serverLogger.TailscaleSignInChanged += HandleTailscaleSignInChanged;
+        }
         TP3Client.StatusChanged += HandleStatusChanged;
     }
 
-    private void ToggleConfig()
+    private void OpenServer()
     {
-        showConfig = !showConfig;
+        showServer = true;
+        serverOpened = true;
     }
 
     protected override async Task OnInitializedAsync()
@@ -134,9 +180,13 @@
         InvokeAsync(StateHasChanged);
     }
 
+    private void HandleTailscaleSignInChanged() => _ = InvokeAsync(StateHasChanged);
+
     public void Dispose()
     {
         TP3Client.StatusChanged -= HandleStatusChanged;
+        if (serverLogger is not null)
+            serverLogger.TailscaleSignInChanged -= HandleTailscaleSignInChanged;
     }
 
     private sealed class DynamicFrame
