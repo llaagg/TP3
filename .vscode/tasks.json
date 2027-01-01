@@ -102,6 +102,15 @@
       "problemMatcher": "$msCompile"
     },
     {
+      "label": "run GUI maui android TV",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/bin/run-android-tv.sh"
+      ],
+      "problemMatcher": "$msCompile"
+    },
+    {
       "label": "run GUI packaged",
       "type": "process",
       "command": "powershell",

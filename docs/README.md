@@ -174,6 +174,9 @@ version code greater than the installed release's version code.
 Android TV requires a newly built and installed APK to show TP3 in its launcher.
 The TV launcher entry does not guarantee that all screens work with a TV remote;
 SMS functionality also requires a device that supports sending SMS messages.
+For local testing, create an Android TV emulator named `TP3_TV_API_36` and run
+the VS Code task `run GUI maui android TV`. Set `ANDROID_TV_AVD` to use a
+different TV emulator.
 
 On Android, the app starts a foreground service and holds a partial wake lock
 while hosting, increasing battery usage. Allow notifications to see its status;
