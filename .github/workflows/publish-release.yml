@@ -86,6 +86,7 @@ jobs:
           export ANDROID_VERSION_CODE="$((ANDROID_VERSION_CODE + 1))"
           ./bin/publish-android.sh
           cp publish/android/com.companyname.tp3.gui.maui-Signed.apk dist/tp3-android.apk
+          cp publish/android/com.companyname.tp3.gui.maui-arm32-Signed.apk dist/tp3-android-arm32.apk
 
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
@@ -96,3 +97,4 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/tp3-android.apk
+            dist/tp3-android-arm32.apk
