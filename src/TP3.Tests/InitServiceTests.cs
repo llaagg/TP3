@@ -38,7 +38,7 @@ public class InitServiceTests
     public async Task BootServicesCreatesConfigAndCommentsDisableServices()
     {
         using var configuration = new TestConfiguration();
-        var path = Path.Combine(configuration.Root, "boot.tp3");
+        var path = Path.Combine(configuration.Root, "boot");
         (string Name, bool Enabled)[] services = [("filesystem", true), ("llm", true), ("ipc", false)];
         var boot = BootServices.Load(path, services);
         Assert.True(boot.IsEnabled("filesystem"));
@@ -56,14 +56,14 @@ public class InitServiceTests
         using var agent = new Tp3Agent(services: [new FileSystemService(configuration.Root)]);
         await agent.Init();
         boot.Bind(agent);
-        Assert.Contains("# service llm", await ReadFile(agent.GetTrunk(), "config", "boot.tp3"));
+        Assert.Contains("# service llm", await ReadFile(agent.GetTrunk(), "config", "boot"));
     }
 
     [Fact]
     public async Task ConfigDefaultsAreAvailableDuringInitAndNeverOverwriteChanges()
     {
         using var configuration = new TestConfiguration();
-        var boot = BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"),
+        var boot = BootServices.Load(Path.Combine(configuration.Root, "boot"),
             [("filesystem", true), ("configurable", true)]);
         var service = new ConfigurableService(new Dictionary<string, string> { ["settings.txt"] = "default value" });
         var services = new IService[] { new FileSystemService(configuration.Root), service };
@@ -99,7 +99,7 @@ public class InitServiceTests
     public async Task ConfigDefaultsRejectPathsOutsideServiceDirectory(string path)
     {
         using var configuration = new TestConfiguration();
-        BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"), [("configurable", true)]);
+        BootServices.Load(Path.Combine(configuration.Root, "boot"), [("configurable", true)]);
         var service = new ConfigurableService(new Dictionary<string, string> { [path] = "value" });
         using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(configuration.Root));
         await Assert.ThrowsAsync<InvalidDataException>(() => service.Init(agent));
@@ -167,7 +167,7 @@ public class InitServiceTests
     public async Task ConfigDefaultsCanBeCreatedWithoutFilesystemBinding()
     {
         using var configuration = new TestConfiguration();
-        var boot = BootServices.Load(Path.Combine(configuration.Root, "boot.tp3"), [("configurable", true)]);
+        var boot = BootServices.Load(Path.Combine(configuration.Root, "boot"), [("configurable", true)]);
         var service = new ConfigurableService(new Dictionary<string, string> { ["settings.txt"] = "default" }, readConfiguration: false);
         using var agent = new Tp3Agent(services: [service], configuration: new FileSystemServiceConfiguration(configuration.Root));
         boot.Bind(agent);
@@ -195,7 +195,7 @@ public class InitServiceTests
     {
         using var configuration = new TestConfiguration();
         Directory.CreateDirectory(configuration.Root);
-        var path = Path.Combine(configuration.Root, "boot.tp3");
+        var path = Path.Combine(configuration.Root, "boot");
         await File.WriteAllTextAsync(path, "longer content");
         TP3Message response = null!;
         var (pipe, agent) = await FlowTest.InitilizeTP3([new FileSystemService(configuration.Root)], message =>
@@ -205,7 +205,7 @@ public class InitServiceTests
         });
         ((TP3.Agent.Logic.Agent.Trunk)agent.GetTrunk()).Bind("/services/service1/filesystem/state/config", "/config");
         await agent.Handle(pipe, FlowTest.AttachMessage("root"));
-        await agent.Handle(pipe, FlowTest.WalkMessage("root", "file", "config", "boot.tp3"));
+        await agent.Handle(pipe, FlowTest.WalkMessage("root", "file", "config", "boot"));
         Assert.Equal(2, response.WalkResponse.Infos.Count);
         await agent.Handle(pipe, FlowTest.OpenMessage("file"));
         await agent.Handle(pipe, FlowTest.WriteMessage("file", "new"));
@@ -229,7 +229,7 @@ public class InitServiceTests
     public async Task BootServicesReportsInvalidConfigAndSkipsBindWithoutFilesystem()
     {
         using var configuration = new TestConfiguration();
-        var path = Path.Combine(configuration.Root, "boot.tp3");
+        var path = Path.Combine(configuration.Root, "boot");
         (string Name, bool Enabled)[] services = [("filesystem", true), ("llm", true)];
         Directory.CreateDirectory(configuration.Root);
         await File.WriteAllTextAsync(path, "service llm\n");

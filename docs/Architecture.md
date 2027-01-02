@@ -93,12 +93,13 @@ available in the trusted local tree at `/services/pgp/state/fingerprint`.
 
 ## Server startup
 
-Both the MAUI host and standalone server generate a `boot.tp3` service
+Both the MAUI host and standalone server generate a `boot` service
 configuration if it does not exist. Each uncommented `service <name>` line
 enables that service; comment out a line with `#` to disable it, then restart.
 Each host supplies its enabled service instances through the shared
 `Tp3ServiceProvider`, so hosts can provide different services.
-Existing files are never overwritten. The standalone server comments out IPC and
+Existing files are never overwritten. The old `boot.tp3` file is not loaded
+automatically. The standalone server comments out IPC and
 the attached TCP service by default in newly generated boot files.
 MAUI uses `config` in its app data directory. The standalone server uses
 `config` beside the executable, or the parent of `--boot-file <path>`.
@@ -106,7 +107,7 @@ The init script is always named `init` in that directory; `--init-file` is no
 longer supported. Files from the previous locations are not moved automatically.
 
 When filesystem is enabled, the host binds its config directory at `/config`
-before initializing services. `/config/boot.tp3` and `/config/init` are writable
+before initializing services. `/config/boot` and `/config/init` are writable
 through TP3 (a custom boot filename is preserved), as are other files exposed by
 the filesystem service, subject to host permissions. Writing at offset zero
 replaces the contents, and subsequent writes can append at their offsets.
@@ -216,7 +217,7 @@ Windows, drive roots use names such as `/services/filesystem/state/C:`.
 Commands run sequentially, and an error stops init. Only commands available
 after `Init` can be used: commands created during a service's `Start` are not
 yet available. Running the `init` command repeats the script, so its actions
-should be safe to repeat. Service selection is controlled by `boot.tp3`, not
+should be safe to repeat. Service selection is controlled by `boot`, not
 this script. If filesystem is disabled, `/config` is not bound; init still runs,
 and its commands must not depend on disabled services.
 

@@ -19,7 +19,7 @@ public static class MauiProgram
 {
 	public static MauiApp CreateMauiApp()
 	{
-		var bootFile = Path.Combine(FileSystem.AppDataDirectory, "config", "boot.tp3");
+		var bootFile = Path.Combine(FileSystem.AppDataDirectory, "config", "boot");
 		var configDirectory = Path.GetDirectoryName(bootFile)!;
 
 		var builder = MauiApp.CreateBuilder();

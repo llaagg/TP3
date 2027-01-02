@@ -19,7 +19,7 @@ public class Tp3FileClientTests
         {
             var original = new string('a', 40000);
             await File.WriteAllTextAsync(Path.Combine(directory, "settings.txt"), original);
-            var boot = BootServices.Load(Path.Combine(directory, "boot.tp3"),
+            var boot = BootServices.Load(Path.Combine(directory, "boot"),
                 [("filesystem", true), ("client-user", true)]);
             var service = new ClientUser();
             using var agent = new Tp3Agent(services: [new FileSystemService(directory), service]);

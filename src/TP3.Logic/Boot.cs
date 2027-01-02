@@ -27,7 +27,7 @@ public static class Boot
             CreateIfMissing(path, string.Join(Environment.NewLine,
                 "# TP3 init file",
                 "#",
-                "# This is started by init service, in the order as in boot.tp3.",
+                "# This is started by init service, in the order as in boot.",
                 "#",
                 "# Before this service i think you should have filesystem service initialized.",
                 "#",

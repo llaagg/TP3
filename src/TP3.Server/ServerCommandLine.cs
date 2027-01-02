@@ -19,7 +19,7 @@ public static partial class ServerCommandLine
     public static Task<int> RunAsync(string[] args, ITP3Logger logger)
     {
         var bootFileOption = new Option<string>("--boot-file",
-            () => Path.Combine(AppContext.BaseDirectory, "config", "boot.tp3"),
+            () => Path.Combine(AppContext.BaseDirectory, "config", "boot"),
             "Host service configuration path");
 
         var runCommand = new Command("run", "Start the agent host")

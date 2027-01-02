@@ -216,7 +216,7 @@ due to a Windows dependency compilation failure.
 ## Tailscale transport
 
 The standalone server enables Tailscale by default on port 5000. Comment out
-`service tailscale` in its generated `boot.tp3` to disable it. Set `port` in
+`service tailscale` in its generated `boot` to disable it. Set `port` in
 `config/tail-scale-service/settings.conf` and restart to change the port.
 The PGP and Incoming services must be enabled. Configuration is generated beside
 the server executable.
@@ -272,8 +272,10 @@ authorized until the restart. Missing templates, invalid entries, invalid binds
 or missing source paths prevent the Tailscale service from starting.
 The config directory is beside the server executable, or the directory
 containing the selected `--boot-file`.
+An existing `boot.tp3` is not loaded automatically. Custom `--boot-file` names
+remain supported.
 
-Existing installations must add `service incoming` to `boot.tp3` if needed.
+Existing installations must add `service incoming` to `boot` if needed.
 Old per-client files and `peers.conf` files are not read or migrated. Move and
 rename any existing `template-<name>.conf` files from either
 directory to `config/incoming/templates/<name>` before restarting (for example,
@@ -349,7 +351,7 @@ starts before Tailscale is ready, use its Connect button.
 ## Local WebDAV access
 
 The standalone server enables WebDAV at `http://localhost:19080/` by default
-in newly generated boot files. To enable it in an existing `boot.tp3`, add
+in newly generated boot files. To enable it in an existing `boot`, add
 `service webdav` and restart the server; comment out that line to disable it.
 WebDAV creates `config/webdav/settings.conf` on first start:
 
